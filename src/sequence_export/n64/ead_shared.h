@@ -7,9 +7,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <span>
-
-#include "xsflib/bytes.h"
 
 #include "ultralib/n64/ead_script.h"
 
@@ -72,11 +69,6 @@ inline double ReleaseFall(EadEngine engine, int rate, int updates_per_frame)
     }
 
     return engine == EadEngine::kEarly ? rate * 24.0 / kEnvelopeTop : rate * (3.0 / 1280.0) / updates_per_frame;
-}
-
-inline uint32_t Be16At(std::span<const uint8_t> bytes, std::size_t place)
-{
-    return place + 2 <= bytes.size() ? xsflib::LoadBe16(bytes.data() + place) : 0;
 }
 
 } // namespace ultralib::sequence_export::n64::ead

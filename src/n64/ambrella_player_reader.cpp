@@ -7,8 +7,12 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "seqlib/midi/controllers.h"
+#include "seqlib/midi/encoder.h"
+
 #include "ambrella_player_constants.h"
 #include "ultralib/n64/ambrella_player.h"
+#include "ultralib/n64/midi.h"
 
 namespace ultralib::n64
 {
@@ -16,24 +20,14 @@ namespace ultralib::n64
 namespace
 {
 
-using ambrella_player_constants::kControllerLoopEnd;
-using ambrella_player_constants::kControllerLoopStart;
-using ambrella_player_constants::kControllerSustain;
+namespace midi = seqlib::midi;
+
 using ambrella_player_constants::kDeviceControl;
 using ambrella_player_constants::kFadeMessage;
 using ambrella_player_constants::kFadeTimeUnits;
 using ambrella_player_constants::kMaximum7Bit;
-using ambrella_player_constants::kMetaEnd;
-using ambrella_player_constants::kMetaTempo;
 using ambrella_player_constants::kMicroseconds;
 using ambrella_player_constants::kPedalDown;
-using ambrella_player_constants::kStatusController;
-using ambrella_player_constants::kStatusMeta;
-using ambrella_player_constants::kStatusNoteOff;
-using ambrella_player_constants::kStatusNoteOn;
-using ambrella_player_constants::kStatusProgram;
-using ambrella_player_constants::kStatusSystem;
-using ambrella_player_constants::kStatusSystemEnd;
 using ambrella_player_constants::kUniversalRealTime;
 
 uint8_t To7Bit(double value)
@@ -126,8 +120,8 @@ bool AmbrellaPlayer::FlushHeld(Player& player)
             if (pedal >= kPedalDown)
             {
                 pedal = 0;
-                event[0] = static_cast<uint8_t>(kStatusController | c);
-                event[1] = kControllerSustain;
+                event[0] = static_cast<uint8_t>(midi::status::kControl | c);
+                event[1] = midi::cc::kSustain;
                 event[2] = 0;
                 sent = true;
             }
@@ -147,7 +141,7 @@ bool AmbrellaPlayer::FlushHeld(Player& player)
         {
             player.held_notes--;
             const auto held = static_cast<std::size_t>(player.held_notes);
-            event[0] = static_cast<uint8_t>(kStatusNoteOn | player.held_channels[held]);
+            event[0] = static_cast<uint8_t>(midi::status::kNoteOn | player.held_channels[held]);
             event[1] = player.held_keys[held];
             event[2] = 0;
 
@@ -169,12 +163,12 @@ uint32_t AmbrellaPlayer::ReadFileEvent(Player& player)
     player.event_offset = static_cast<uint32_t>(player.position);
     const uint8_t first = NextByte(player);
     event[0] = first;
-    if (first == kStatusSystem || first == kStatusSystemEnd)
+    if (first == midi::status::kSysEx || first == midi::status::kSysExEnd)
     {
         const uint32_t length = NextLength(player);
         player.position += length;
     }
-    else if (first == kStatusMeta)
+    else if (first == midi::status::kMeta)
     {
         event[1] = NextByte(player);
         event[2] = NextByte(player);
@@ -202,8 +196,8 @@ uint32_t AmbrellaPlayer::ReadFileEvent(Player& player)
             event[0] = player.running_status;
         }
 
-        const uint8_t kind = event[0] & 0xF0;
-        if (kind != kStatusProgram && kind != 0xD0)
+        const uint8_t kind = event[0] & midi::status::kKindMask;
+        if (kind != midi::status::kProgram && kind != midi::status::kChannelPressure)
         {
             event[2] = NextByte(player);
         }
@@ -218,9 +212,9 @@ bool AmbrellaPlayer::PassEvent(Player& player)
 {
     const auto& event = player.event;
     const uint8_t status = event[0];
-    const uint8_t kind = status & 0xF0;
-    const uint8_t channel = status & 0x0F;
-    if (kind == kStatusNoteOn && event[2] != 0)
+    const uint8_t kind = status & midi::status::kKindMask;
+    const uint8_t channel = status & midi::status::kChannelMask;
+    if (kind == midi::status::kNoteOn && event[2] != 0)
     {
         if (((player.channel_mask >> channel) & 1) == 0 || player.held_notes >= kHeldNotes)
         {
@@ -235,7 +229,7 @@ bool AmbrellaPlayer::PassEvent(Player& player)
         return true;
     }
 
-    if (kind == kStatusNoteOff || kind == kStatusNoteOn)
+    if (kind == midi::status::kNoteOff || kind == midi::status::kNoteOn)
     {
         for (int i = 0; i < player.held_notes; i++)
         {
@@ -253,25 +247,25 @@ bool AmbrellaPlayer::PassEvent(Player& player)
         return true;
     }
 
-    if (kind == kStatusController)
+    if (kind == midi::status::kControl)
     {
         return PassController(player, channel);
     }
 
-    if (kind == kStatusSystem)
+    if (kind == midi::status::kSysEx)
     {
-        if (status == kStatusSystem || status == kStatusSystemEnd)
+        if (status == midi::status::kSysEx || status == midi::status::kSysExEnd)
         {
             return false;
         }
 
-        if (status == kStatusMeta)
+        if (status == midi::status::kMeta)
         {
-            if (event[1] == kMetaEnd)
+            if (event[1] == midi::meta::kEndOfTrack)
             {
                 StopReader(player);
             }
-            else if (event[1] == kMetaTempo)
+            else if (event[1] == midi::meta::kTempo)
             {
                 player.tempo = (event[3] << 16) | (event[4] << 8) | event[5];
             }
@@ -288,11 +282,11 @@ bool AmbrellaPlayer::PassEvent(Player& player)
 bool AmbrellaPlayer::PassController(Player& player, uint8_t channel)
 {
     const auto& event = player.event;
-    if (event[1] == kControllerSustain)
+    if (event[1] == midi::cc::kSustain)
     {
         player.pedals[channel] = event[2];
     }
-    else if (event[1] == kControllerLoopStart)
+    else if (event[1] == kMidiLoopStartController)
     {
         player.loop_position = player.position;
         player.loop_status = player.running_status;
@@ -300,7 +294,7 @@ bool AmbrellaPlayer::PassController(Player& player, uint8_t channel)
 
         return false;
     }
-    else if (event[1] == kControllerLoopEnd)
+    else if (event[1] == kMidiLoopEndController)
     {
         // From the sixth pass on, two passes of every three leave out a random set of the upper channels.
         player.flush_notes = true;
@@ -338,20 +332,20 @@ bool AmbrellaPlayer::ReadEvent(Player& player)
 
     const auto fade_event = [&event](double seconds, double level)
     {
-        event[0] = kStatusSystem;
+        event[0] = midi::status::kSysEx;
         event[1] = kUniversalRealTime;
         event[2] = kUniversalRealTime;
         event[3] = kDeviceControl;
         event[4] = kFadeMessage;
         event[5] = To7Bit(seconds * kFadeTimeUnits);
         event[6] = To7Bit(level * kMaximum7Bit);
-        event[7] = kStatusSystemEnd;
+        event[7] = midi::status::kSysExEnd;
     };
 
     if (player.reset_pending)
     {
         player.delta = 0.0;
-        event[0] = kStatusMeta;
+        event[0] = midi::status::kMeta;
         player.reset_pending = false;
 
         return true;

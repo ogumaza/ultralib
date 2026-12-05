@@ -22,6 +22,8 @@ namespace ultralib::n64
 namespace
 {
 
+namespace midi = seqlib::midi;
+
 constexpr uint32_t kMaxVariableLength = 0x0FFFFFFF;
 constexpr std::size_t kVariableLengthBytes = 4;
 constexpr std::size_t kLoopEndOffsetBytes = 4;
@@ -40,9 +42,9 @@ constexpr std::array<uint8_t, 4> kTrackId = {'M', 'T', 'r', 'k'};
 // The number of data bytes after a channel message's status. A note on's duration comes on top in compressed files.
 int DataBytes(uint8_t status)
 {
-    const int kind = status & 0xF0;
+    const int kind = status & midi::status::kKindMask;
 
-    return (kind == 0xC0 || kind == 0xD0) ? 1 : 2;
+    return (kind == midi::status::kProgram || kind == midi::status::kChannelPressure) ? 1 : 2;
 }
 
 // Appends `value` as a variable-length quantity. The files hold at most 4 bytes of one: 28 bits.
@@ -187,13 +189,13 @@ int CompressedMetaBytes(uint8_t type)
 {
     switch (type)
     {
-    case kMidiMetaTempo:
+    case midi::meta::kTempo:
         return 3;
     case kCompressedLoopStart:
         return 2;
     case kCompressedLoopEnd:
         return static_cast<int>(kLoopEndPayload);
-    case kMidiMetaEndOfTrack:
+    case midi::meta::kEndOfTrack:
         return 0;
     default:
         return -1;
@@ -206,7 +208,7 @@ int CompressedMetaBytes(uint8_t type)
 bool ReadCompressedMeta(CompressedSource& source, MidiEvent& event, std::size_t index,
                         std::unordered_map<std::size_t, int32_t>& after_loop_start)
 {
-    event.status = kMidiMeta;
+    event.status = midi::status::kMeta;
     event.type = source.Next();
 
     const int bytes = CompressedMetaBytes(event.type);
@@ -237,7 +239,7 @@ bool ReadCompressedMeta(CompressedSource& source, MidiEvent& event, std::size_t 
             event.loop_start = found->second;
         }
     }
-    else if (event.type == kMidiMetaEndOfTrack)
+    else if (event.type == midi::meta::kEndOfTrack)
     {
         return true;
     }
@@ -266,7 +268,7 @@ void ReadCompressedChannelMessage(ByteSource& source, uint8_t first, uint8_t& la
         event.running_status = true;
     }
 
-    if ((event.status & 0xF0) == 0xF0)
+    if ((event.status & midi::status::kKindMask) == midi::status::kSysEx)
     {
         throw xsflib::FormatError("a compressed MIDI track holds the status " + std::to_string(event.status));
     }
@@ -276,7 +278,7 @@ void ReadCompressedChannelMessage(ByteSource& source, uint8_t first, uint8_t& la
         event.data2 = source.Next();
     }
 
-    if ((event.status & 0xF0) == 0x90)
+    if ((event.status & midi::status::kKindMask) == midi::status::kNoteOn)
     {
         event.duration = ReadVariableLength(source);
     }
@@ -298,7 +300,7 @@ std::vector<MidiEvent> DecodeCompressedTrack(std::span<const uint8_t> file, std:
         event.delta = ReadVariableLength(source);
 
         const uint8_t first = source.Next();
-        if (first == kMidiMeta)
+        if (first == midi::status::kMeta)
         {
             ended = ReadCompressedMeta(source, event, events.size(), after_loop_start);
         }
@@ -316,9 +318,9 @@ std::vector<MidiEvent> DecodeCompressedTrack(std::span<const uint8_t> file, std:
 void AppendCompressedEvent(std::vector<uint8_t>& out, const MidiEvent& event)
 {
     AppendVariableLength(out, event.delta);
-    if (event.status == kMidiMeta)
+    if (event.status == midi::status::kMeta)
     {
-        out.push_back(kMidiMeta);
+        out.push_back(midi::status::kMeta);
         out.push_back(event.type);
         out.insert(out.end(), event.payload.begin(), event.payload.end());
 
@@ -336,7 +338,7 @@ void AppendCompressedEvent(std::vector<uint8_t>& out, const MidiEvent& event)
         out.push_back(event.data2);
     }
 
-    if ((event.status & 0xF0) == 0x90)
+    if ((event.status & midi::status::kKindMask) == midi::status::kNoteOn)
     {
         AppendVariableLength(out, event.duration);
     }
@@ -388,7 +390,7 @@ public:
 private:
     static bool Copyable(uint8_t byte)
     {
-        return byte != CompressedMidi::kBlockCode && byte != kMidiMeta;
+        return byte != CompressedMidi::kBlockCode && byte != midi::status::kMeta;
     }
 
     // A byte of 0xFE takes two bytes in the file, wherever it is in a track.
@@ -426,7 +428,7 @@ private:
         }
 
         AppendEscaped(delta);
-        out_.push_back(kMidiMeta);
+        out_.push_back(midi::status::kMeta);
         out_.push_back(kCompressedLoopEnd);
         out_.insert(out_.end(), payload.begin(), payload.end());
     }
@@ -599,13 +601,13 @@ std::vector<MidiEvent> DecodeStandardTrack(std::span<const uint8_t> file, const 
         event.delta = ReadVariableLength(source);
 
         const uint8_t first = source.Next();
-        if (first == kMidiMeta || first == 0xF0 || first == 0xF7)
+        if (first == midi::status::kMeta || first == midi::status::kSysEx || first == midi::status::kSysExEnd)
         {
             event.status = first;
-            if (first == kMidiMeta)
+            if (first == midi::status::kMeta)
             {
                 event.type = source.Next();
-                ended = event.type == kMidiMetaEndOfTrack;
+                ended = event.type == midi::meta::kEndOfTrack;
             }
 
             const uint32_t length = ReadVariableLength(source);
@@ -655,10 +657,11 @@ std::vector<MidiEvent> DecodeStandardTrack(std::span<const uint8_t> file, const 
 void AppendStandardEvent(std::vector<uint8_t>& out, const MidiEvent& event, uint8_t& last_status)
 {
     AppendVariableLength(out, event.delta);
-    if (event.status == kMidiMeta || event.status == 0xF0 || event.status == 0xF7)
+    if (event.status == midi::status::kMeta || event.status == midi::status::kSysEx ||
+        event.status == midi::status::kSysExEnd)
     {
         out.push_back(event.status);
-        if (event.status == kMidiMeta)
+        if (event.status == midi::status::kMeta)
         {
             out.push_back(event.type);
         }
@@ -684,6 +687,11 @@ void AppendStandardEvent(std::vector<uint8_t>& out, const MidiEvent& event, uint
 
 } // namespace
 
+std::vector<MidiEvent> DecodeStandardEvents(std::span<const uint8_t> bytes)
+{
+    return DecodeStandardTrack(bytes, {.length = static_cast<uint32_t>(bytes.size())});
+}
+
 bool operator==(const MidiEvent& a, const MidiEvent& b)
 {
     return a.delta == b.delta && a.status == b.status && a.type == b.type && a.data1 == b.data1 && a.data2 == b.data2 &&
@@ -693,22 +701,22 @@ bool operator==(const MidiEvent& a, const MidiEvent& b)
 
 bool MidiEvent::IsChannel() const
 {
-    return status >= 0x80 && status < 0xF0;
+    return status >= midi::status::kNoteOff && status < midi::status::kSysEx;
 }
 
 bool MidiEvent::IsMeta(uint8_t meta_type) const
 {
-    return status == kMidiMeta && type == meta_type;
+    return status == midi::status::kMeta && type == meta_type;
 }
 
 bool MidiEvent::IsNoteOn() const
 {
-    return (status & 0xF0) == 0x90;
+    return (status & midi::status::kKindMask) == midi::status::kNoteOn;
 }
 
 uint32_t MidiEvent::TempoMicroseconds() const
 {
-    if (!IsMeta(kMidiMetaTempo) || payload.size() < 3)
+    if (!IsMeta(midi::meta::kTempo) || payload.size() < 3)
     {
         return 0;
     }

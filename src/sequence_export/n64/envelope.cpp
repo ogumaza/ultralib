@@ -7,6 +7,9 @@
 #include <cstddef>
 #include <numbers>
 
+#include "seqlib/envelope_fall.h"
+#include "seqlib/sf2/units.h"
+
 namespace ultralib::sequence_export::n64
 {
 
@@ -20,15 +23,16 @@ constexpr double kSlowestFallDbPerSecond = 1.0;
 // The time that a slow envelope's level is read at, in seconds, for a note that holds it.
 constexpr double kTypicalNoteSeconds = 2.0;
 
-// A release in a straight line of amplitude has the energy of a fall of 100 dB in a straight line of dB that takes this
-// many times the line's time.
-constexpr double kAmplitudeLineTo100Db = 10.0 / 3.0 * std::numbers::ln10;
-
 // A rise whose square is the amplitude has the energy of a straight rise in amplitude that takes this share of its time
 // and ends with it.
 constexpr double kSquaredAttackShare = 0.6;
 
 } // namespace
+
+double SquaredLineReleaseMs(double line_ms)
+{
+    return seqlib::sf2::kEnvelopeFallDb / seqlib::FallRateOfEnergy(line_ms / 5.0);
+}
 
 double LevelAt(const EnvelopeShape& shape, double updates)
 {
@@ -153,9 +157,10 @@ double FitEnvelope(Zone& zone, const EnvelopeShape& shape, double updates_per_se
         from = final_level;
     }
 
-    const double line_updates = fade > 0.0 ? from / fade : updates_per_second * 100.0;
-    zone.release_ms =
-        (shape.squared_lines ? kSquaredLineTo100Db : kAmplitudeLineTo100Db) * line_updates * ms_per_update;
+    // The release has the energy of the game's line (seqlib's envelope_fall.h).
+    const double line_ms = (fade > 0.0 ? from / fade : updates_per_second * 100.0) * ms_per_update;
+    zone.release_ms = shape.squared_lines ? SquaredLineReleaseMs(line_ms)
+                                          : seqlib::sf2::kEnvelopeFallDb / seqlib::LineFallRate(line_ms);
 
     return gain;
 }

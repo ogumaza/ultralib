@@ -67,7 +67,7 @@ inline void RunProgram(machine::System& system, const std::vector<uint32_t>& wor
     system.Run(instructions * system.TicksPerInstruction());
 }
 
-// The options of a USF set: the timing of the legacy players.
+// The options of an N64 PSF set: the timing of the legacy players.
 inline machine::Options LegacyOptions()
 {
     machine::Options options;

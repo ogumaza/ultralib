@@ -30,15 +30,22 @@ inline void Append(Bytes& out, std::initializer_list<uint8_t> bytes)
     out.insert(out.end(), bytes);
 }
 
-// A standard MIDI file of format 0, with 480 ticks to a quarter note.
-inline Bytes MakeSong(std::initializer_list<uint8_t> track)
+// The ticks to a quarter note of MakeSong's files.
+inline constexpr uint16_t kSongDivision = 480;
+
+// A standard MIDI file of format 0 with the events of `track`, with kSongDivision ticks to a quarter note.
+inline Bytes MakeSong(std::span<const uint8_t> track)
 {
-    constexpr uint16_t kDivision = 480;
     Bytes file;
-    seqlib::midi::AppendHeader(file, 0, 1, kDivision);
-    seqlib::midi::AppendTrack(file, std::span<const uint8_t>(track.begin(), track.size()));
+    seqlib::midi::AppendHeader(file, 0, 1, kSongDivision);
+    seqlib::midi::AppendTrack(file, track);
 
     return file;
+}
+
+inline Bytes MakeSong(std::initializer_list<uint8_t> track)
+{
+    return MakeSong(std::span<const uint8_t>(track.begin(), track.size()));
 }
 
 } // namespace ultralib::testing

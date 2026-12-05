@@ -465,13 +465,7 @@ void System::StartAiBuffer()
     for (uint32_t i = 0; i < frames * 2; i++)
     {
         const uint32_t address = (buffer.address + 2 * i) & kRdramAddressMask;
-        uint16_t sample = 0;
-        if (address + 2 <= rdram_.size())
-        {
-            sample = xsflib::LoadBe16(rdram_.data() + address);
-        }
-
-        audio_scratch_[i] = static_cast<int16_t>(sample);
+        audio_scratch_[i] = static_cast<int16_t>(xsflib::LoadBe16OrZero(rdram_, address));
     }
 
     if (Coverage* coverage = ActiveCoverage())
@@ -761,8 +755,7 @@ void System::RunDpCommands()
             return xsflib::LoadBe32(rsp_->Dmem().data() + (address & Rsp::kDoubleWordAddressMask));
         }
 
-        address &= kDmaRdramAddressMask;
-        return address + 4 <= rdram_.size() ? xsflib::LoadBe32(rdram_.data() + address) : 0;
+        return xsflib::LoadBe32OrZero(rdram_, address & kDmaRdramAddressMask);
     };
 
     uint32_t current = dp_.current;

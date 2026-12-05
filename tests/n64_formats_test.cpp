@@ -5,16 +5,20 @@
 // for byte. The expected events and samples were worked out by hand from the same layouts.
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <span>
 #include <vector>
 
+#include "seqlib/midi/encoder.h"
 #include "xsflib/binary.h"
 #include "xsflib/bytes.h"
 #include "xsflib/testing/check.h"
 
 #include "n64_bytes.h"
 #include "ultralib/n64/bank_file.h"
+#include "ultralib/n64/iguana_sound.h"
 #include "ultralib/n64/midi.h"
 #include "ultralib/n64/seq_file.h"
 #include "ultralib/n64/vadpcm.h"
@@ -25,6 +29,7 @@ namespace
 {
 
 namespace n64 = ultralib::n64;
+namespace midi = seqlib::midi;
 using ultralib::testing::Bytes;
 
 void TestSeqFile()
@@ -251,6 +256,146 @@ void TestBankFile()
                  "a wave of a bank file has the unknown type 7");
 }
 
+// The file of BankBytes as a game stores it at `address`: each pointer to an object contains the object's address, and
+// the flags of the bank, the instrument, the sound and the wave are 1. The wave's place in the .tbl file stays an
+// offset.
+Bytes BankBytesAt(uint32_t address)
+{
+    Bytes file = BankBytes();
+    for (const std::size_t field : {0x04, 0x18, 0x1C, 0x38, 0x40, 0x44, 0x48, 0x74, 0x78})
+    {
+        ultralib::testing::PutAt(file, field, xsflib::LoadBe32(file.data() + field) + address);
+    }
+
+    for (const std::size_t flags : {0x12, 0x2B, 0x4E, 0x71})
+    {
+        file[flags] = 1;
+    }
+
+    return file;
+}
+
+void TestBankFileAtAddress()
+{
+    constexpr uint32_t kAddress = 0x00480014;
+    const Bytes file = BankBytesAt(kAddress);
+
+    // The objects read as in the file of offsets, and the writer gives them back with offsets and their flags at 0.
+    const n64::BankFile by_offset = n64::BankFile::Parse(BankBytes());
+    n64::BankFile by_address = n64::BankFile::Parse(file, kAddress);
+    XSFLIB_CHECK(by_address.image == file);
+    XSFLIB_CHECK(by_address.Write() == BankBytes());
+    by_address.image = by_offset.image;
+    XSFLIB_CHECK(by_address == by_offset);
+    XSFLIB_CHECK(by_address.waves.size() == 1 && by_address.waves[0].base == 0x1234);
+
+    // A pointer below the file's address.
+    XSFLIB_CHECK(ErrorOf<xsflib::FormatError>([&] { n64::BankFile::Parse(file, kAddress + 0x100); }) ==
+                 "an object of a bank file is before the file's address");
+}
+
+// A container of `sections`, each after the one before.
+Bytes IguanaContainer(const std::vector<Bytes>& sections)
+{
+    Bytes out;
+    xsflib::AppendBe32(out, static_cast<uint32_t>(sections.size()));
+    auto offset = static_cast<uint32_t>((sections.size() + 2) * 4);
+    for (const Bytes& section : sections)
+    {
+        xsflib::AppendBe32(out, offset);
+        offset += static_cast<uint32_t>(section.size());
+    }
+
+    xsflib::AppendBe32(out, offset);
+    for (const Bytes& section : sections)
+    {
+        out.insert(out.end(), section.begin(), section.end());
+    }
+
+    return out;
+}
+
+// A sound file of two items: number 0x0A, of volume 65 and a fade of 1 s, with three bytes of data, and number 0x12C,
+// of volume 0x55 and no fade, with one byte.
+Bytes IguanaSoundBytes()
+{
+    Bytes numbers;
+    xsflib::AppendBe32(numbers, 4);
+    xsflib::AppendBe32(numbers, 2);
+    xsflib::AppendBe32(numbers, 0x0A);
+    xsflib::AppendBe32(numbers, 0x12C);
+
+    const Bytes song_record = {0, 0, 0, 65, 0x3F, 0x80, 0x41, 0};
+    const Bytes clip_record = {0, 0, 0, 0x55, 0, 0, 0x41, 0};
+    const Bytes items = IguanaContainer({song_record, {1, 2, 3}, clip_record, {9}});
+
+    return IguanaContainer({numbers, items});
+}
+
+void TestIguanaContainer()
+{
+    const Bytes file = IguanaContainer({{1, 2}, {}, {3}});
+    const std::vector<std::span<const uint8_t>> sections = n64::ReadIguanaContainer(file);
+    XSFLIB_CHECK(sections.size() == 3);
+    if (sections.size() != 3)
+    {
+        return;
+    }
+
+    XSFLIB_CHECK((Bytes(sections[0].begin(), sections[0].end()) == Bytes{1, 2}));
+    XSFLIB_CHECK(sections[1].empty());
+    XSFLIB_CHECK(sections[2].size() == 1 && sections[2][0] == 3);
+
+    // An offset that runs backwards, and one past the data.
+    Bytes backwards = file;
+    ultralib::testing::PutAt(backwards, 8, 23);
+    XSFLIB_CHECK(ErrorOf<xsflib::FormatError>([&] { n64::ReadIguanaContainer(backwards); }) ==
+                 "section 1 of a container ends before it starts");
+    Bytes past = file;
+    ultralib::testing::PutAt(past, 16, 0x40);
+    XSFLIB_CHECK(ErrorOf<xsflib::FormatError>([&] { n64::ReadIguanaContainer(past); }) != "");
+
+    // A count whose table of offsets would wrap a 32-bit size.
+    Bytes huge = file;
+    ultralib::testing::PutAt(huge, 0, 0xFFFFFFFF);
+    XSFLIB_CHECK(ErrorOf<xsflib::FormatError>([&] { n64::ReadIguanaContainer(huge); }) ==
+                 "a container counts 4294967295 sections, more than its size allows");
+}
+
+void TestIguanaSoundFile()
+{
+    const Bytes file = IguanaSoundBytes();
+
+    const std::vector<n64::IguanaSoundItem> items = n64::ReadIguanaSoundFile(file);
+
+    XSFLIB_CHECK(items.size() == 2);
+    if (items.size() != 2)
+    {
+        return;
+    }
+
+    XSFLIB_CHECK(items[0].number == 0x0A && items[0].volume == 65 && items[0].fade_seconds == 1.0F);
+    XSFLIB_CHECK((Bytes(items[0].data.begin(), items[0].data.end()) == Bytes{1, 2, 3}));
+    XSFLIB_CHECK(items[1].number == 0x12C && items[1].volume == 0x55 && items[1].fade_seconds == 0.0F);
+    XSFLIB_CHECK(items[1].data.size() == 1 && items[1].data[0] == 9);
+
+    // A count of items that the sections don't match.
+    Bytes wrong_count = file;
+    ultralib::testing::PutAt(wrong_count, 16 + 4, 3);
+    XSFLIB_CHECK(ErrorOf<xsflib::FormatError>([&] { n64::ReadIguanaSoundFile(wrong_count); }) != "");
+}
+
+void TestIguanaMusicVolume()
+{
+    // South Park's music code keeps the music setting, a u16 at 0x800CD22C that is 0x80 at boot, as a float times 1/256
+    // (the constant at 0x800A9B70). At 0x002732F4 it multiplies that float by 0.01F, then by the song's volume and by
+    // 32767.0F. trunc.w.s cuts the product to a whole number, and the player takes its low 16 bits. A song of volume
+    // 0x41 plays at 0x2999 at the setting of boot. A setting of 256 gives a song of volume 100 the full 32767.
+    XSFLIB_CHECK(n64::IguanaMusicVolume(0x41, n64::kIguanaDefaultMusicSetting) == 0x2999);
+    XSFLIB_CHECK(n64::IguanaMusicVolume(100, 0x100) == 32767);
+    XSFLIB_CHECK(n64::IguanaMusicVolume(0, n64::kIguanaDefaultMusicSetting) == 0);
+}
+
 // A compressed file with one track: a tempo, a loop start, two notes, a block that repeats 8 bytes of them, a delta
 // with a doubled block code, a third note, a loop end and an end of track.
 Bytes CompressedBytes()
@@ -311,7 +456,7 @@ void TestCompressedMidi()
     XSFLIB_CHECK(events[6].delta == ((0x7EU << 7) | 1) && events[6].data1 == 0x42 && events[6].duration == 12);
     XSFLIB_CHECK(events[6].file_offset == 93);
     XSFLIB_CHECK(events[7].IsMeta(n64::kCompressedLoopEnd) && events[7].loop_start == 1);
-    XSFLIB_CHECK(events[8].IsMeta(n64::kMidiMetaEndOfTrack));
+    XSFLIB_CHECK(events[8].IsMeta(midi::meta::kEndOfTrack));
 
     // The expansion holds the block's bytes and one byte of 0xFE.
     const Bytes expanded = midi.ExpandTrack(0);
@@ -335,13 +480,13 @@ void TestCompressedBuild()
     // A track that repeats a long stretch: Build has to use a block, and the events have to come back.
     std::vector<n64::MidiEvent> track;
     n64::MidiEvent tempo;
-    tempo.status = n64::kMidiMeta;
-    tempo.type = n64::kMidiMetaTempo;
+    tempo.status = midi::status::kMeta;
+    tempo.type = midi::meta::kTempo;
     tempo.payload = {0x07, 0xA1, 0x20};
     track.push_back(tempo);
 
     n64::MidiEvent start;
-    start.status = n64::kMidiMeta;
+    start.status = midi::status::kMeta;
     start.type = n64::kCompressedLoopStart;
     start.payload = {0, 0xFF};
     track.push_back(start);
@@ -361,15 +506,15 @@ void TestCompressedBuild()
     }
 
     n64::MidiEvent end;
-    end.status = n64::kMidiMeta;
+    end.status = midi::status::kMeta;
     end.type = n64::kCompressedLoopEnd;
     end.payload = {0xFF, 0xFF, 0, 0, 0, 0};
     end.loop_start = 1;
     track.push_back(end);
 
     n64::MidiEvent finish;
-    finish.status = n64::kMidiMeta;
-    finish.type = n64::kMidiMetaEndOfTrack;
+    finish.status = midi::status::kMeta;
+    finish.type = midi::meta::kEndOfTrack;
     track.push_back(finish);
 
     const std::vector<std::vector<n64::MidiEvent>> tracks = {{}, track};
@@ -410,8 +555,8 @@ void TestCompressedBuildSkipsHeader()
     }
 
     n64::MidiEvent finish;
-    finish.status = n64::kMidiMeta;
-    finish.type = n64::kMidiMetaEndOfTrack;
+    finish.status = midi::status::kMeta;
+    finish.type = midi::meta::kEndOfTrack;
     track.push_back(finish);
 
     // The other tracks contain only their ends. Every offset in the header then changes.
@@ -428,7 +573,7 @@ void TestCompressedLoopOffsets()
     {
         std::vector<n64::MidiEvent> track;
         n64::MidiEvent start;
-        start.status = n64::kMidiMeta;
+        start.status = midi::status::kMeta;
         start.type = n64::kCompressedLoopStart;
         start.payload = {1, 0xFF};
         track.push_back(start);
@@ -445,14 +590,14 @@ void TestCompressedLoopOffsets()
 
         n64::MidiEvent end;
         end.delta = 2;
-        end.status = n64::kMidiMeta;
+        end.status = midi::status::kMeta;
         end.type = n64::kCompressedLoopEnd;
         end.payload = {0xFE, 0xFE, 0, 0, 0, 0};
         end.loop_start = 0;
         track.push_back(end);
         n64::MidiEvent last;
-        last.status = n64::kMidiMeta;
-        last.type = n64::kMidiMetaEndOfTrack;
+        last.status = midi::status::kMeta;
+        last.type = midi::meta::kEndOfTrack;
         track.push_back(last);
 
         std::vector<std::vector<n64::MidiEvent>> tracks(n64::CompressedMidi::kTrackCount);
@@ -498,7 +643,7 @@ void TestCompressedLoopEndBytes()
 
     XSFLIB_CHECK(events[62].IsMeta(n64::kCompressedLoopEnd) && events[62].loop_start == 0);
     XSFLIB_CHECK(events[62].payload == (std::vector<uint8_t>{0xFF, 0xFF, 0x00, 0x00, 0x00, 0xFE}));
-    XSFLIB_CHECK(events[63].IsMeta(n64::kMidiMetaEndOfTrack));
+    XSFLIB_CHECK(events[63].IsMeta(midi::meta::kEndOfTrack));
 }
 
 // A loop end whose FF 2D comes out of a block, with a byte of the block left. The player reads the loop end's six bytes
@@ -534,7 +679,7 @@ void TestCompressedLoopEndInBlock()
     XSFLIB_CHECK(events[2].IsMeta(n64::kCompressedLoopEnd) && events[2].loop_start == 0);
     XSFLIB_CHECK(events[3].IsMeta(n64::kCompressedLoopEnd) && events[3].file_offset == 78);
     XSFLIB_CHECK(events[3].payload == (std::vector<uint8_t>{0x02, 0x03, 0x00, 0x00, 0x00, 0x05}));
-    XSFLIB_CHECK(events[4].IsMeta(n64::kMidiMetaEndOfTrack) && events[4].delta == 1);
+    XSFLIB_CHECK(events[4].IsMeta(midi::meta::kEndOfTrack) && events[4].delta == 1);
 }
 
 void TestStandardMidi()
@@ -709,6 +854,10 @@ int main()
                                         TestSeqFile();
                                         TestHudsonRecords();
                                         TestBankFile();
+                                        TestBankFileAtAddress();
+                                        TestIguanaContainer();
+                                        TestIguanaSoundFile();
+                                        TestIguanaMusicVolume();
                                         TestCompressedMidi();
                                         TestCompressedBuild();
                                         TestCompressedBuildSkipsHeader();

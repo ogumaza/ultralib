@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "seqlib/midi/recorder.h"
+#include "xsflib/bytes.h"
 
 #include "ead_shared.h"
 #include "n64/ead_common.h"
@@ -30,7 +31,6 @@ namespace
 
 namespace n64 = ultralib::n64;
 namespace midi = seqlib::midi;
-using ead::Be16At;
 using ead::IsLater;
 using ead::kKeyOffset;
 using ead::kPitchScaleSteps;
@@ -1274,7 +1274,7 @@ void Performer::RunChannelCommand(std::size_t index, const ScriptCommand& comman
     const std::size_t low = command.low_bits;
     const auto table_entry = [&](uint32_t table)
     {
-        return Be16At(bytes_, table + static_cast<uint32_t>(channel.value) * 2);
+        return xsflib::LoadBe16OrZero(bytes_, table + static_cast<uint32_t>(channel.value) * 2);
     };
 
     switch (command.op)
@@ -1486,7 +1486,7 @@ void Performer::RunChannelCommand(std::size_t index, const ScriptCommand& comman
         break;
 
     case ScriptOp::kPointerFromSequence:
-        channel.pointer = Be16At(bytes_, static_cast<std::size_t>(arg + channel.value));
+        channel.pointer = xsflib::LoadBe16OrZero(bytes_, static_cast<std::size_t>(arg + channel.value));
         break;
 
     case ScriptOp::kPointerToTable:
@@ -1952,7 +1952,7 @@ void Performer::RunSequence()
         case ScriptOp::kDynamicJumpTable:
             if (value_ != -1)
             {
-                const uint32_t target = Be16At(bytes_, static_cast<uint32_t>(arg + value_ * 2));
+                const uint32_t target = xsflib::LoadBe16OrZero(bytes_, static_cast<uint32_t>(arg + value_ * 2));
                 if (script_.depth < kStackDepth)
                 {
                     script_.stack[static_cast<std::size_t>(script_.depth++)] = script_.pc;

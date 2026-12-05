@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "seqlib/midi/encoder.h"
 #include "xsflib/testing/check.h"
 #include "xsflib/testing/near.h"
 
@@ -39,9 +40,9 @@ using xsflib::testing::Near;
 void TestForeverLoop()
 {
     const n64::BankFile file = SmallBank(kHeldEnvelope);
-    n64::MidiEvent start = {.status = n64::kMidiMeta, .type = n64::kCompressedLoopStart, .payload = {0, 0xFF}};
+    n64::MidiEvent start = {.status = midi::status::kMeta, .type = n64::kCompressedLoopStart, .payload = {0, 0xFF}};
     n64::MidiEvent end = {.delta = 48,
-                          .status = n64::kMidiMeta,
+                          .status = midi::status::kMeta,
                           .type = n64::kCompressedLoopEnd,
                           .payload = {0xFF, 0xFF, 0, 0, 0, 0},
                           .loop_start = 1};
@@ -68,7 +69,7 @@ void TestForeverLoop()
     // A first note a tick before the loop's start leaves every pass the same. The loop is the first pass, and with
     // one pass the song ends at its end.
     const std::vector<n64::MidiEvent> later = {
-        NoteOn(0, 60, 100, 24),  {.delta = 1, .status = n64::kMidiMeta, .type = n64::kCompressedLoopStart},
+        NoteOn(0, 60, 100, 24),  {.delta = 1, .status = midi::status::kMeta, .type = n64::kCompressedLoopStart},
         NoteOn(23, 62, 100, 12), end,
         EndOfTrack(0),
     };
@@ -80,9 +81,9 @@ void TestForeverLoop()
 void TestCountedLoop()
 {
     const n64::BankFile file = SmallBank(kHeldEnvelope);
-    n64::MidiEvent start = {.status = n64::kMidiMeta, .type = n64::kCompressedLoopStart, .payload = {0, 0xFF}};
+    n64::MidiEvent start = {.status = midi::status::kMeta, .type = n64::kCompressedLoopStart, .payload = {0, 0xFF}};
     n64::MidiEvent end = {.delta = 48,
-                          .status = n64::kMidiMeta,
+                          .status = midi::status::kMeta,
                           .type = n64::kCompressedLoopEnd,
                           .payload = {2, 2, 0, 0, 0, 0},
                           .loop_start = 0};
@@ -101,9 +102,9 @@ void TestSilentLoop()
     n64::BankEnvelope releasing = kHeldEnvelope;
     releasing.release_time = 100000;
     const n64::BankFile file = SmallBank(releasing);
-    n64::MidiEvent start = {.status = n64::kMidiMeta, .type = n64::kCompressedLoopStart, .payload = {0, 0xFF}};
+    n64::MidiEvent start = {.status = midi::status::kMeta, .type = n64::kCompressedLoopStart, .payload = {0, 0xFF}};
     n64::MidiEvent end = {.delta = 48,
-                          .status = n64::kMidiMeta,
+                          .status = midi::status::kMeta,
                           .type = n64::kCompressedLoopEnd,
                           .payload = {0xFF, 0xFF, 0, 0, 0, 0},
                           .loop_start = 2};
@@ -150,8 +151,8 @@ n64::MidiEvent Bend(uint32_t delta, int value)
 n64::MidiEvent Tempo(uint32_t delta, uint32_t microseconds)
 {
     return {.delta = delta,
-            .status = n64::kMidiMeta,
-            .type = n64::kMidiMetaTempo,
+            .status = midi::status::kMeta,
+            .type = midi::meta::kTempo,
             .payload = {static_cast<uint8_t>(microseconds >> 16), static_cast<uint8_t>(microseconds >> 8),
                         static_cast<uint8_t>(microseconds)}};
 }
@@ -180,10 +181,11 @@ std::vector<n64::MidiEvent> LoopingTrack(const std::vector<n64::MidiEvent>& intr
 {
     std::vector<n64::MidiEvent> track = intro;
     const auto start = static_cast<int32_t>(track.size());
-    track.push_back({.delta = gap, .status = n64::kMidiMeta, .type = n64::kCompressedLoopStart, .payload = {0, 0xFF}});
+    track.push_back(
+        {.delta = gap, .status = midi::status::kMeta, .type = n64::kCompressedLoopStart, .payload = {0, 0xFF}});
     track.insert(track.end(), loop.begin(), loop.end());
     track.push_back({.delta = tail,
-                     .status = n64::kMidiMeta,
+                     .status = midi::status::kMeta,
                      .type = n64::kCompressedLoopEnd,
                      .payload = {0xFF, 0xFF, 0, 0, 0, 0},
                      .loop_start = start});

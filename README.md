@@ -12,7 +12,7 @@ xsflib and seqlib. ultralib's modules are static libraries. A project links the 
 |---|---|
 | `ultralib::machine` | The emulator core: the VR4300 CPU with COP0, the TLB and the FPU, the RSP with its vector unit and DMA, the interfaces of the RCP, the Aleck64 board, the PIF RAM and its joybus devices, boot, coverage, and Project64 1.4 save states. `ultralib::machine::System` (`ultralib/machine/system.h`) is the API |
 | `ultralib::rom_set` | The ROM sets of the Aleck64 games: the chips of each game, and the reading of a set, as a ZIP archive or a folder of its chips, into the image of a cartridge. A set that contains the chips of more than one game gives the image of the first and names the others. It links only `xsflib::rom_set`, and builds only where xsflib builds that module, with zlib |
-| `ultralib::n64` | The Nintendo 64's sound files: the readers and writers of libultra's sequence banks (S1) and bank files (B1), of standard and compressed MIDI, of VADPCM samples, and of the banks of Nintendo EAD's sound engines, with the reader of those engines' sequences. It also reads the files of the N64 Music Tools and the SBN archives of Intelligent Systems' engine, and reads and writes the archives' BGM and BK files. A file that is read and written again comes back byte for byte. Compressed MIDI files can be built from events, with new blocks. The VADPCM encoder follows the rule of the SDK's encoder. Frame-by-frame models of the games' sound engines and of the audio microcodes play the files. A player of those models adds snapshots, mutes, meters and an enhanced mixing mode |
+| `ultralib::n64` | The Nintendo 64's sound files: the readers and writers of libultra's sequence banks (S1) and bank files (B1), of standard and compressed MIDI, of VADPCM samples, and of the banks of Nintendo EAD's sound engines, with the reader of those engines' sequences. It also reads the files of the N64 Music Tools, Iguana Entertainment's sound files and the SBN archives of Intelligent Systems' engine, and reads and writes the archives' BGM and BK files. A file that is read and written again comes back byte for byte. The exception is a bank file whose objects point to each other by their addresses. It reads with the address that the game maps it at, and the writer gives it back with offsets. Compressed MIDI files can be built from events, with new blocks. The VADPCM encoder follows the rule of the SDK's encoder. Frame-by-frame models of the games' sound engines, of Ubi Soft's SND library and of the audio microcodes play the files. A player of those models adds snapshots, mutes, meters and an enhanced mixing mode |
 | `ultralib::sequence_export_n64` | Conversion of the Nintendo 64's sound data to MIDI, SoundFont 2 and SFZ files, from a cartridge image or an Aleck64 game's ROM set. It links `ntdlib::sequence_export`, `ultralib::n64` and `ultralib::rom_set`. It builds only where xsflib builds `xsflib::rom_set`, with zlib |
 
 `ultralib::testing` contains the builders of small MIPS programs for the core's unit tests. It links `xsflib::testing`.
@@ -141,6 +141,24 @@ target_link_libraries(my_program PRIVATE ultralib::machine)
 
 ultralib's package finds xsflib, and ntdlib and seqlib with `ULTRALIB_SOUND`.
 `tests/package` is a project that uses ultralib in each of these ways, to check the package.
+
+## Credits
+
+- [N64brew Wiki](https://n64brew.dev/), by its contributors
+- [ares](https://ares-emu.net/), by Near and the ares team
+- [MAME](https://www.mamedev.org/), by MAMEdev and contributors (reference only, no code used)
+- [n64js](https://github.com/hulkholden/n64js), by Paul Holden
+- [libdragon](https://libdragon.dev/), by DragonMinded
+- [lazyusf2](https://gitlab.com/kode54/lazyusf2), by kode54 (reference only, no code used)
+- [oot](https://github.com/zeldaret/oot) and [mm](https://github.com/zeldaret/mm), by zeldaret (reference only, no code
+  used)
+- [papermario](https://github.com/pmret/papermario), by pmret (reference only, no code used)
+- [ultralib](https://github.com/decompals/ultralib), by decompals (reference only, no code used)
+- [mk64](https://github.com/n64decomp/mk64), by n64decomp (reference only, no code used)
+- [drmario64](https://github.com/AngheloAlf/drmario64), by AngheloAlf
+- [pokestadium](https://github.com/pret/pokestadium), by pret (reference only, no code used)
+
+The credits for the code that ultralib builds on are in the READMEs of its libraries.
 
 ## Licence
 

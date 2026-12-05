@@ -17,6 +17,10 @@ inline constexpr uint64_t kVideoClockNtsc = 48'681'812;
 inline constexpr uint64_t kVideoClockPal = 49'656'530;
 inline constexpr uint64_t kVideoClockMpal = 48'628'316;
 
+// The fields a second of libultra's NTSC modes that don't interlace: 526 half-lines of 1547 video clocks. A game that
+// makes an audio frame once a field makes this many a second.
+inline constexpr double kNtscFieldRate = 59.826;
+
 inline constexpr uint32_t kRdramSize4 = 0x400000;
 inline constexpr uint32_t kRdramSize8 = 0x800000;
 inline constexpr uint32_t kSpMemSize = 0x1000;

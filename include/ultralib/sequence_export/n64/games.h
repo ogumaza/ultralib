@@ -14,6 +14,8 @@
 
 #include "ultralib/n64/al_synth.h"
 #include "ultralib/n64/ead_script.h"
+#include "ultralib/n64/iguana_sound.h"
+#include "ultralib/n64/ubi_midi.h"
 
 namespace ultralib::sequence_export::n64
 {
@@ -26,6 +28,11 @@ struct SongVolumes
     std::size_t stride = 0;
     std::size_t count = 0;
     int other = 0x7FFF;
+
+    // The game's code scales each volume of the table before the songs play, such as by a music setting at boot. A
+    // volume v of the table plays at v * scale / divisor, rounded toward zero.
+    int scale = 1;
+    int divisor = 1;
 };
 
 // A sequence's label: "Sequence 0x1A", with at least two digits.
@@ -49,9 +56,24 @@ enum class LibultraPlayer
     // scale in the place of the sound's volume, times a channel's scale out of 128. CC21 sets the player's scale. It
     // starts at 120. CC8 sets a channel's scale. It starts at 127.
     kHal,
+
+    // The SDK's ALSeqPlayer, fed by Ubi Soft's SND library (ultralib/n64/ubi_midi.h). A tempo's microseconds a tick
+    // follow the library's rule in single precision, without the SDK's whole microseconds.
+    kUbi,
 };
 
-// A game on libultra's sequence players.
+// A song of Ubi Soft's SND library: a list of the sequence file's files (ultralib/n64/ubi_midi.h).
+struct UbiList
+{
+    uint32_t id = 0;       // the ID of the list's resource, for its label
+    uint8_t volume = 0x7F; // the list's volume byte
+    std::size_t loop_to = 0;
+    std::span<const ultralib::n64::UbiListItem> items;
+};
+
+// A list's label: "List 0x400019".
+std::string UbiListLabel(const UbiList& list);
+
 // A song that the game's code also plays at another rate. The rate divides the time between the song's events. The
 // tempo changes and the pitch doesn't. This version makes a track of its own.
 struct LibultraRateChange
@@ -124,6 +146,25 @@ struct LibultraProfile
     std::optional<ultralib::n64::AlEffect> effect = ultralib::n64::AlEffect::kNone;
 
     std::span<const LibultraRateChange> rate_changes;
+
+    // The songs of Ubi Soft's SND library, in place of the sequence file's songs, and the volume that the game's code
+    // gives every list. The library scales a list's volume byte by it, out of 128.
+    std::span<const UbiList> ubi_lists;
+    int ubi_volume = 0x7F;
+
+    // The songs are the items of Iguana Entertainment's sound file at `sequences` whose data is a compressed MIDI file
+    // (ultralib/n64/iguana_sound.h). Each song keeps the item's number, and plays at the volume that the item's record
+    // and the game's music setting give.
+    bool iguana_sounds = false;
+    uint16_t music_setting = ultralib::n64::kIguanaDefaultMusicSetting;
+
+    // The address at which the game's code maps the bank file, for a file whose objects point to each other by their
+    // addresses. 0 reads a file of offsets.
+    uint32_t bank_address = 0;
+
+    // The offset in the image of the bank's samples, where the game's code gives it. 0 finds the place by the waves'
+    // loops.
+    std::size_t samples = 0;
 };
 
 // A call of the game's code that changes a sequence while it plays, at an audio frame after its start. Ocarina of

@@ -122,7 +122,7 @@ Zone LibmusZone(const LibmusPresetKey& key, double detune, const LibmusSettings&
 
     const double level = FitEnvelope(zone, shape, ticks_per_second, 0.0);
     zone.hold_ms = shape.held_updates * 1000.0 / ticks_per_second;
-    zone.release_ms = kSquaredLineTo100Db * std::max<int>(release, 1) * unit * 1000.0 / ticks_per_second;
+    zone.release_ms = SquaredLineReleaseMs(std::max<int>(release, 1) * unit * 1000.0 / ticks_per_second);
 
     // Each byte counts out of 127, and the volumes' product over 2^13 counts out of 32768.
     const double full = 127.0 * 127.0 * 127.0 * settings.song_volume / static_cast<double>(1 << kVolumeShift) /

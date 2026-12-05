@@ -21,6 +21,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "ntdlib/sequence_export/frame.h"
@@ -29,6 +30,7 @@
 #include "ultralib/n64/bank_file.h"
 #include "ultralib/n64/midi.h"
 #include "ultralib/n64/seq_file.h"
+#include "ultralib/n64/ubi_midi.h"
 #include "ultralib/sequence_export/n64/games.h"
 #include "ultralib/sequence_export/n64/instruments.h"
 #include "ultralib/sequence_export/n64/wave.h"
@@ -52,6 +54,9 @@ struct LibultraSettings
     bool oscillators = false;
     std::optional<ultralib::n64::AlEffect> effect = ultralib::n64::AlEffect::kNone;
     double rate = 1.0; // divides the time between the song's events
+
+    // Multiplies the synthesizer's output, as a game's code that scales each finished audio buffer does.
+    double output_gain = 1.0;
 };
 
 // A recorded song, and the index in the bank file's instruments of each of its presets.
@@ -86,6 +91,14 @@ public:
     std::size_t SongCount() const;
     std::span<const uint8_t> SongFile(std::size_t number) const;
 
+    // The events that Ubi's reader sends the player for `list`, one of the profile's lists. `known_bugs` sets how the
+    // reader plays the known bugs, as a run in the console's mode resolves it.
+    ultralib::n64::UbiSong PlayUbiList(const UbiList& list, xsflib::KnownBugSetting known_bugs) const;
+
+    // The calls that Ubi's library makes for `list` in the console's mode, for frames of `frame_samples` samples each,
+    // with the loop played until the frames run out (ultralib::n64::UbiCalls).
+    ultralib::n64::UbiCallLog UbiListCalls(const UbiList& list, std::span<const uint32_t> frame_samples) const;
+
 private:
     // A bank file, the place in the image of its samples, and its waves, each decoded once.
     struct Banks
@@ -97,11 +110,36 @@ private:
 
     LibultraGame() = default;
 
-    // Reads the bank file at `offset` and finds its samples.
-    Banks ReadBanks(std::size_t offset) const;
+    // Reads the bank file at `offset`, at the game's `address` for a file of addresses, and finds its samples. A place
+    // of the samples other than 0 is the one that the profile gives.
+    Banks ReadBanks(std::size_t offset, uint32_t address, std::size_t samples) const;
+
+    // The label of song `index`, with its number in the game.
+    std::string Label(std::size_t index, const std::string& settings) const;
 
     // Decodes wave `index` of `banks`.
     std::shared_ptr<const Wave> WaveAt(Banks& banks, int32_t index) const;
+
+    // Gives `played` a preset for each of its instruments, from `banks`.
+    void AddPresets(LibultraPerformance& played, Banks& banks, const LibultraSettings& settings) const;
+
+    // The files of a list in the order that it plays them: the intro, then the loop from `loop_start` on.
+    struct UbiListFiles
+    {
+        std::vector<std::span<const uint8_t>> files;
+        std::size_t loop_start = 0;
+    };
+
+    UbiListFiles UbiFiles(const UbiList& list) const;
+
+    // The library's level for `list`: the profile's volume times the list's.
+    ultralib::n64::UbiLevel UbiListLevel(const UbiList& list) const;
+
+    // The settings of the library for `list`, with `known_bugs` for its known bugs.
+    ultralib::n64::UbiPlaySettings UbiSettings(const UbiList& list, xsflib::KnownBugSetting known_bugs) const;
+
+    // Plays a list of Ubi's library.
+    Conversion ConvertUbiList(const UbiList& list, const PerformOptions& options);
 
     // The number of songs that `set` holds.
     std::size_t SetSize(const LibultraSongSet& set) const;
@@ -110,6 +148,8 @@ private:
     LibultraProfile profile_;
     std::vector<std::vector<uint8_t>> songs_;
     std::vector<ultralib::n64::HudsonSongRecord> records_; // each song's bank and volume, in Hudson's sequence bank
+    std::vector<uint32_t> numbers_;                        // each song's number in an Iguana sound file
+    std::vector<int32_t> item_volumes_;                    // each song's volume in an Iguana sound file
     std::vector<Banks> banks_;                             // the bank file of the profile, then of each other set
 };
 

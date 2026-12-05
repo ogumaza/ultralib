@@ -17,6 +17,9 @@
 #include <vector>
 
 #include "ntdlib/sequence_export/passes.h"
+#include "seqlib/midi/controllers.h"
+#include "seqlib/midi/encoder.h"
+#include "seqlib/midi/performance.h"
 #include "seqlib/midi/recorder.h"
 #include "xsflib/binary.h"
 
@@ -31,40 +34,12 @@ namespace
 namespace n64 = ultralib::n64;
 namespace midi = seqlib::midi;
 
-// MIDI's status bytes.
-constexpr uint8_t kStatusMask = 0xF0;
-constexpr uint8_t kChannelMask = 0x0F;
-constexpr uint8_t kNoteOff = 0x80;
-constexpr uint8_t kNoteOn = 0x90;
-constexpr uint8_t kPolyPressure = 0xA0;
-constexpr uint8_t kControlChange = 0xB0;
-constexpr uint8_t kProgramChange = 0xC0;
-constexpr uint8_t kChannelPressure = 0xD0;
-constexpr uint8_t kPitchBend = 0xE0;
-
-// The controllers that the sequence players act on.
-constexpr uint8_t kControlVolume = 7;
-constexpr uint8_t kControlPan = 10;
-constexpr uint8_t kControlSustain = 64;
-constexpr uint8_t kControlEffect = 91;
-
-// The controllers that only Ambrella's player acts on. Its loop's controllers go by the code at 0x800055C4.
-constexpr uint8_t kControlWheel = 1;
-constexpr uint8_t kControlSweepTime = 5;
-constexpr uint8_t kControlExpression = 11;
-constexpr uint8_t kControlSweep = 65;
-constexpr uint8_t kControlLoopStart = 102;
-constexpr uint8_t kControlLoopEnd = 103;
-
-// The controllers that only HAL's player acts on, and their values at the start. The code at 0x8002F0A4 reads them.
-constexpr uint8_t kControlHalChannelScale = 8;
-constexpr uint8_t kControlHalPlayerScale = 21;
+// The values at the start of the controllers that only HAL's player acts on. The code at 0x8002F0A4 reads them.
 constexpr int kHalChannelScale = 127;
 constexpr int kHalPlayerScale = 120;
 constexpr double kHalChannelScaleFull = 128.0;
 
 constexpr int kChannels = 16;
-constexpr int kPercussionChannel = 9;
 
 // The tempo that a sequence starts with, in microseconds a quarter note.
 constexpr float kDefaultTempo = 500000.0F;
@@ -113,6 +88,10 @@ constexpr double kLineRampLatePlace = 0.9;
 
 // The report's line for a note whose decay or release the fit of straight ramps approximates (ApplyLineRamps).
 constexpr const char* kLineRampsFitted = "straight-line decays and releases fitted to their top 20 dB";
+
+// The report's line for a game whose code scales the mixed output with no limit (LibultraSettings::output_gain). MIDI
+// and SoundFont files can't express the wrap.
+constexpr const char* kScaledOutputUnwrapped = "where the scaled mix passes full scale, the game wraps it";
 
 // A tick at an end in seconds that a conversion back from seconds overshoots by up to this share of a tick is that
 // tick.
@@ -377,9 +356,14 @@ private:
 
 void Performer::SetTempo(uint32_t tick, float tempo)
 {
-    // The player's microseconds a tick are a whole number, in single precision.
+    // The player's microseconds a tick are a whole number, in single precision. Ubi's library keeps them in single
+    // precision, at its whole beats a minute.
     const float ticks_per_quarter = 1.0F / static_cast<float>(song_.division);
-    const double uspt = std::max(static_cast<int32_t>(tempo * ticks_per_quarter), 1) / settings_.rate;
+    const double player_uspt =
+        settings_.player == LibultraPlayer::kUbi
+            ? n64::UbiMicrosecondsPerTick(n64::UbiBeatsPerMinute(static_cast<uint32_t>(tempo), 1.0F), song_.division)
+            : std::max(static_cast<int32_t>(tempo * ticks_per_quarter), 1);
+    const double uspt = player_uspt / settings_.rate;
     tempo_.push_back({tick, SecondsAt(tick), uspt});
     recorder_.SetTempo(out_.performance, tick, 60000000.0 / (uspt * song_.division));
 }
@@ -437,6 +421,11 @@ void Performer::SetInstrument(int channel, int32_t instrument, uint32_t tick)
 double Performer::ReleaseMs(int32_t instrument) const
 {
     double longest = 0.0;
+    if (instrument == n64::kNoObject)
+    {
+        return longest;
+    }
+
     for (const int32_t sound : file_.instruments[static_cast<std::size_t>(instrument)].sounds)
     {
         const int32_t envelope = file_.sounds[static_cast<std::size_t>(sound)].envelope;
@@ -551,6 +540,11 @@ void Performer::RunSweeps(uint32_t until_tick)
 void Performer::HandleNoteOn(int channel, int key, int velocity, uint32_t duration, uint32_t tick)
 {
     const std::size_t index = static_cast<std::size_t>(channel);
+    if (instruments_[index] == n64::kNoObject)
+    {
+        return;
+    }
+
     const n64::BankInstrument& instrument = file_.instruments[static_cast<std::size_t>(instruments_[index])];
     const int32_t sound = LookupSound(file_, instrument, key, velocity);
     if (sound == n64::kNoObject)
@@ -636,11 +630,11 @@ void Performer::HandleNoteOff(int channel, int key, uint32_t tick)
 
 void Performer::HandleChannelMessage(const n64::MidiEvent& event, uint32_t tick)
 {
-    const int channel = event.status & kChannelMask;
+    const int channel = event.status & midi::status::kChannelMask;
     const std::size_t index = static_cast<std::size_t>(channel);
-    switch (event.status & kStatusMask)
+    switch (event.status & midi::status::kKindMask)
     {
-    case kNoteOn:
+    case midi::status::kNoteOn:
         if (event.data2 != 0)
         {
             HandleNoteOn(channel, event.data1, event.data2, event.duration, tick);
@@ -649,29 +643,31 @@ void Performer::HandleChannelMessage(const n64::MidiEvent& event, uint32_t tick)
 
         [[fallthrough]];
 
-    case kNoteOff:
+    case midi::status::kNoteOff:
         HandleNoteOff(channel, event.data1, tick);
         break;
 
-    case kControlChange:
+    case midi::status::kControl:
+        // Ambrella's player also acts on the modulation wheel and the expression, and plays a sweep of its own: CC5
+        // gives the sweep's time and CC65 turns it on.
         if (settings_.player == LibultraPlayer::kAmbrella)
         {
             switch (event.data1)
             {
-            case kControlWheel:
+            case midi::cc::kModulation:
                 SendSetting(channel, tick, midi::EventKind::kModulation, event.data2);
                 break;
 
-            case kControlExpression:
+            case midi::cc::kExpression:
                 expressions_[index] = event.data2;
                 SendExpression(channel, tick);
                 break;
 
-            case kControlSweepTime:
+            case midi::cc::kPortamentoTime:
                 sweep_times_[index] = event.data2;
                 break;
 
-            case kControlSweep:
+            case midi::cc::kPortamento:
                 sweeps_on_[index] = event.data2 != 0;
                 break;
 
@@ -682,12 +678,12 @@ void Performer::HandleChannelMessage(const n64::MidiEvent& event, uint32_t tick)
 
         if (settings_.player == LibultraPlayer::kHal)
         {
-            if (event.data1 == kControlHalChannelScale)
+            if (event.data1 == n64::kHalChannelScaleController)
             {
                 hal_channel_scales_[index] = event.data2;
                 SendExpression(channel, tick);
             }
-            else if (event.data1 == kControlHalPlayerScale)
+            else if (event.data1 == n64::kHalPlayerScaleController)
             {
                 hal_player_scale_ = event.data2;
                 for (int other = 0; other < kChannels; other++)
@@ -699,19 +695,19 @@ void Performer::HandleChannelMessage(const n64::MidiEvent& event, uint32_t tick)
 
         switch (event.data1)
         {
-        case kControlVolume:
+        case midi::cc::kVolume:
             SendSetting(channel, tick, midi::EventKind::kVolume, event.data2);
             break;
 
-        case kControlPan:
+        case midi::cc::kPan:
             SendSetting(channel, tick, midi::EventKind::kPan, event.data2);
             break;
 
-        case kControlSustain:
-            SendSetting(channel, tick, midi::ControlKind(kControlSustain), event.data2);
+        case midi::cc::kSustain:
+            SendSetting(channel, tick, midi::ControlKind(midi::cc::kSustain), event.data2);
             break;
 
-        case kControlEffect:
+        case midi::cc::kReverb:
             effects_[index] = event.data2;
             SendExpression(channel, tick);
             if (settings_.effect != n64::AlEffect::kNone)
@@ -725,14 +721,21 @@ void Performer::HandleChannelMessage(const n64::MidiEvent& event, uint32_t tick)
         }
         break;
 
-    case kProgramChange:
+    case midi::status::kProgram:
         if (event.data1 < bank_.instruments.size() && bank_.instruments[event.data1] != n64::kNoObject)
         {
             SetInstrument(channel, bank_.instruments[event.data1], tick);
         }
+        else if (event.data1 < bank_.instruments.size() && settings_.player == LibultraPlayer::kUbi)
+        {
+            // A program on an empty slot of the bank leaves the channel with no instrument, and its notes play
+            // nothing until the next program, as in Goin' Quackers' List 0x400025. The other players keep the
+            // instrument before. What an empty slot does in their games isn't known.
+            instruments_[index] = n64::kNoObject;
+        }
         break;
 
-    case kPitchBend:
+    case midi::status::kPitchBend:
         {
             const int bend = (event.data2 << 7) + event.data1 - 8192;
             bend_cents_[index] = bend_ranges_[index] * bend / 8192;
@@ -740,8 +743,8 @@ void Performer::HandleChannelMessage(const n64::MidiEvent& event, uint32_t tick)
             break;
         }
 
-    case kPolyPressure:
-    case kChannelPressure:
+    case midi::status::kKeyPressure:
+    case midi::status::kChannelPressure:
         recorder_.Approximate("aftertouch left out");
         break;
 
@@ -940,6 +943,12 @@ void Performer::Finish(uint32_t tick)
         performance.seconds = seconds;
     }
 
+    // A performance without notes makes no sound to wrap.
+    if (settings_.output_gain > 1.0 && midi::NoteCount(performance) > 0)
+    {
+        recorder_.Approximate(kScaledOutputUnwrapped);
+    }
+
     performance.approximations = recorder_.Approximations();
     performance.warnings = recorder_.Warnings();
 }
@@ -948,15 +957,15 @@ void Performer::HandleEvent(int track, const n64::MidiEvent& event, uint32_t tic
 {
     TrackState& state = tracks_[static_cast<std::size_t>(track)];
     state.index++;
-    if (event.status == n64::kMidiMeta)
+    if (event.status == midi::status::kMeta)
     {
         switch (event.type)
         {
-        case n64::kMidiMetaTempo:
+        case midi::meta::kTempo:
             SetTempo(tick, static_cast<float>(event.TempoMicroseconds()));
             break;
 
-        case n64::kMidiMetaEndOfTrack:
+        case midi::meta::kEndOfTrack:
             state.ended = true;
             state.end_tick = tick;
             break;
@@ -977,14 +986,17 @@ void Performer::HandleEvent(int track, const n64::MidiEvent& event, uint32_t tic
             break;
         }
     }
-    else if (settings_.player == LibultraPlayer::kAmbrella && (event.status & kStatusMask) == kControlChange &&
-             event.data1 == kControlLoopStart)
+    // Ambrella's player loops through libultra's controllers of a loop, by its code at 0x800055C4.
+    else if (settings_.player == LibultraPlayer::kAmbrella &&
+             (event.status & midi::status::kKindMask) == midi::status::kControl &&
+             event.data1 == n64::kMidiLoopStartController)
     {
         state.loop_start_index = state.index;
         state.loop_start_tick = tick;
     }
-    else if (settings_.player == LibultraPlayer::kAmbrella && (event.status & kStatusMask) == kControlChange &&
-             event.data1 == kControlLoopEnd && state.loop_start_index)
+    else if (settings_.player == LibultraPlayer::kAmbrella &&
+             (event.status & midi::status::kKindMask) == midi::status::kControl &&
+             event.data1 == n64::kMidiLoopEndController && state.loop_start_index)
     {
         // The player ends every note that's on. From the sixth pass on, it plays two passes of every three with a
         // random set of the channels 9 to 16. The loop in the file is the song as it first plays.
@@ -1037,7 +1049,7 @@ LibultraPerformance Performer::Run()
     {
         const std::size_t index = static_cast<std::size_t>(channel);
         const bool ambrella = settings_.player == LibultraPlayer::kAmbrella;
-        const bool percussion = (ambrella || channel == kPercussionChannel) && bank_.percussion != n64::kNoObject;
+        const bool percussion = (ambrella || channel == midi::kDrumChannel) && bank_.percussion != n64::kNoObject;
         SetInstrument(channel, percussion ? bank_.percussion : *first, 0);
         expressions_[index] = 127;
         hal_channel_scales_[index] = kHalChannelScale;
@@ -1365,6 +1377,8 @@ std::vector<Zone> LibultraZones(const n64::BankFile& file, int32_t index, const 
         const n64::BankEnvelope envelope =
             PlayedEnvelope(file.envelopes[static_cast<std::size_t>(sound.envelope)], settings.player);
         ApplyEnvelope(zone, envelope, before_envelope, settings.line_ramps);
+        // The envelope's ramps fit the level that the mixer gives, before the game's code scales its output.
+        zone.gain *= settings.output_gain;
         if (settings.oscillators)
         {
             ApplyOscillators(zone, instrument);

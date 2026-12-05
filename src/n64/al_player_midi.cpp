@@ -5,9 +5,13 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "seqlib/midi/controllers.h"
+#include "seqlib/midi/encoder.h"
+
 #include "al_player_constants.h"
 #include "ultralib/n64/al_player.h"
 #include "ultralib/n64/al_synth.h"
+#include "ultralib/n64/midi.h"
 
 namespace ultralib::n64
 {
@@ -15,32 +19,21 @@ namespace ultralib::n64
 namespace
 {
 
-using al_player_constants::kStatusChannelPressure;
-using al_player_constants::kStatusController;
-using al_player_constants::kStatusNoteOff;
-using al_player_constants::kStatusNoteOn;
-using al_player_constants::kStatusPitchBend;
-using al_player_constants::kStatusPolyPressure;
-using al_player_constants::kStatusProgram;
+namespace midi = seqlib::midi;
+
 using al_player_constants::kVolumeFull;
 using al_player_constants::OffsetFxMix;
 
 constexpr uint8_t kSustainThreshold = 63;
 
-constexpr uint8_t kControllerVolume = 0x07;
-constexpr uint8_t kControllerChannelScale = 0x08;
-constexpr uint8_t kControllerPlayerScale = 0x15;
-constexpr uint8_t kControllerPan = 0x0A;
 constexpr uint8_t kControllerPriority = 0x10;
-constexpr uint8_t kControllerSustain = 0x40;
-constexpr uint8_t kControllerFxMix = 0x5B;
 
 } // namespace
 
 void AlPlayer::HandleMidi(AlSynth& synth, const Event& event)
 {
-    const auto status = static_cast<uint8_t>(event.status & 0xF0);
-    const auto channel_number = static_cast<uint8_t>(event.status & 0x0F);
+    const auto status = static_cast<uint8_t>(event.status & midi::status::kKindMask);
+    const auto channel_number = static_cast<uint8_t>(event.status & midi::status::kChannelMask);
     const uint8_t byte1 = event.byte1;
     const uint8_t byte2 = event.byte2;
     if (channel_number >= channels_state_.size())
@@ -48,7 +41,7 @@ void AlPlayer::HandleMidi(AlSynth& synth, const Event& event)
         return;
     }
 
-    const bool note_on = status == kStatusNoteOn && byte2 != 0;
+    const bool note_on = status == midi::status::kNoteOn && byte2 != 0;
     if (note_on)
     {
         StartNote(synth, event, channel_number);
@@ -58,12 +51,12 @@ void AlPlayer::HandleMidi(AlSynth& synth, const Event& event)
 
     switch (status)
     {
-    case kStatusNoteOn:
-    case kStatusNoteOff:
+    case midi::status::kNoteOn:
+    case midi::status::kNoteOff:
         ReleaseNote(synth, channel_number, byte1);
         break;
 
-    case kStatusPolyPressure:
+    case midi::status::kKeyPressure:
         {
             const int index = LookupVoice(byte1, channel_number);
             if (index >= 0)
@@ -75,7 +68,7 @@ void AlPlayer::HandleMidi(AlSynth& synth, const Event& event)
             break;
         }
 
-    case kStatusChannelPressure:
+    case midi::status::kChannelPressure:
         for (const int index : active_voices_)
         {
             VoiceState& voice = voices_[static_cast<std::size_t>(index)];
@@ -87,11 +80,11 @@ void AlPlayer::HandleMidi(AlSynth& synth, const Event& event)
         }
         break;
 
-    case kStatusController:
+    case midi::status::kControl:
         HandleController(synth, channel_number, byte1, byte2);
         break;
 
-    case kStatusProgram:
+    case midi::status::kProgram:
         {
             const std::vector<int32_t>& instruments = file_->banks[bank_].instruments;
             if (byte1 < instruments.size() && instruments[byte1] != kNoObject)
@@ -101,7 +94,7 @@ void AlPlayer::HandleMidi(AlSynth& synth, const Event& event)
             break;
         }
 
-    case kStatusPitchBend:
+    case midi::status::kPitchBend:
         SetPitchBend(synth, channel_number, byte1, byte2);
         break;
 
@@ -201,7 +194,7 @@ void AlPlayer::StartNote(AlSynth& synth, const Event& event, uint8_t channel_num
     {
         Event note_off;
         note_off.type = EventType::kNoteOff;
-        note_off.status = static_cast<uint8_t>(channel_number | kStatusNoteOff);
+        note_off.status = static_cast<uint8_t>(channel_number | midi::status::kNoteOff);
         note_off.byte1 = byte1;
         Post(note_off, microseconds_per_tick_ * static_cast<int32_t>(event.duration));
     }
@@ -265,17 +258,17 @@ void AlPlayer::HandleController(AlSynth& synth, uint8_t channel_number, uint8_t 
     ChannelState& channel = channels_state_[channel_number];
     switch (byte1)
     {
-    case kControllerPan:
+    case midi::cc::kPan:
         channel.pan = byte2;
         ApplyChannelPan(synth, channel_number);
         break;
 
-    case kControllerVolume:
+    case midi::cc::kVolume:
         channel.volume = byte2;
         ApplyChannelLevel(synth, channel_number);
         break;
 
-    case kControllerChannelScale:
+    case kHalChannelScaleController:
         if (library_form_ == AlPlayerForm::kPlayerScale)
         {
             channel.scale = static_cast<int8_t>(byte2);
@@ -283,7 +276,7 @@ void AlPlayer::HandleController(AlSynth& synth, uint8_t channel_number, uint8_t 
         }
         break;
 
-    case kControllerPlayerScale:
+    case kHalPlayerScaleController:
         if (library_form_ == AlPlayerForm::kPlayerScale)
         {
             player_scale_ = byte2;
@@ -298,12 +291,12 @@ void AlPlayer::HandleController(AlSynth& synth, uint8_t channel_number, uint8_t 
         channel.priority = byte2;
         break;
 
-    case kControllerSustain:
+    case midi::cc::kSustain:
         channel.sustain = byte2;
         ApplySustain(synth, channel_number, byte2);
         break;
 
-    case kControllerFxMix:
+    case midi::cc::kReverb:
         channel.fx_mix = byte2;
         ApplyFxMix(synth, channel_number, byte2);
         break;

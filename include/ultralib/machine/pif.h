@@ -3,10 +3,10 @@
 // The PIF: its 64 bytes of RAM, the joybus commands that the CPU leaves there, and the commands of its command byte.
 // The PIF ROM isn't emulated. System::Boot (boot.cpp) leaves the state that the ROM's code would leave.
 //
-// As in the existing USF players, nothing is connected by default. Every joybus command then comes back with the "no
-// device" bit (0x80) in its receive-length byte. A standard controller can be connected to each of the four ports, and
-// an EEPROM of 4 or 16 Kbit to the cartridge's channel. The replies follow n64brew's pages on the joybus protocol and
-// the PIF.
+// As in the existing N64 PSF players, nothing is connected by default. Every joybus command then comes back with the
+// "no device" bit (0x80) in its receive-length byte. A standard controller can be connected to each of the four ports,
+// and an EEPROM of 4 or 16 Kbit to the cartridge's channel. The replies follow n64brew's pages on the joybus protocol
+// and the PIF.
 
 #pragma once
 

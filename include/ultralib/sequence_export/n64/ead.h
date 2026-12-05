@@ -29,6 +29,7 @@
 
 #include "ntdlib/sequence_export/frame.h"
 
+#include "ultralib/machine/constants.h"
 #include "ultralib/n64/ead_bank.h"
 #include "ultralib/n64/ead_later.h"
 #include "ultralib/n64/ead_script.h"
@@ -67,7 +68,7 @@ struct EadPerformance
 struct EadClock
 {
     int updates_per_frame = 4;  // the engine's updates in each audio frame
-    double frame_rate = 59.826; // audio frames a second: one for each video field
+    double frame_rate = machine::kNtscFieldRate; // audio frames a second: one for each video field
     double output_rate = 32006.0;
     double wave_rate = 32006.0; // a sample at a tuning of 1 plays this many samples a second
 };

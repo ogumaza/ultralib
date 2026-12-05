@@ -18,11 +18,11 @@
 #include <vector>
 
 #include "seqlib/sf2/reader.h"
-#include "seqlib/wav.h"
 #include "xsflib/binary.h"
 #include "xsflib/testing/check.h"
 #include "xsflib/testing/near.h"
 #include "xsflib/testing/zip_archive.h"
+#include "xsflib/wav.h"
 
 #include "sequence_export_n64_testing.h"
 #include "ultralib/n64/audio_rsp.h"
@@ -173,6 +173,7 @@ void TestTrackLabels()
     Check(n64_export::SbnChangeSettings({.mix = 4, .near = true}) == "mix 4, near", "a mix's label");
     Check(n64_export::SbnChangeSettings({.linked = true}) == "linked", "the linked tracks' label");
     Check(n64_export::SbnChangeSettings({.levels = 0x541B8}) == "track levels at 0x541B8", "a list of levels' label");
+    Check(n64_export::UbiListLabel({.id = 0x00400019}) == "List 0x400019", "a list's label");
 }
 
 // No two tracks of a game's profile share a label.
@@ -209,6 +210,11 @@ void TestProfileLabelsDiffer()
             {
                 labels.push_back(n64_export::SequenceLabel(change.song, n64_export::SbnChangeSettings(change)));
             }
+        }
+
+        for (const n64_export::UbiList& list : game.libultra.ubi_lists)
+        {
+            labels.push_back(n64_export::UbiListLabel(list));
         }
 
         std::ranges::sort(labels);
@@ -395,7 +401,7 @@ void TestResamplerFilterOption()
 
     const auto wave_file = [](const ultralib::sequence_export::n64::Conversion& c)
     {
-        return c.sfz.samples.size() == 1 ? seqlib::ReadWav(c.sfz.samples[0].wav).pcm.channels.at(0)
+        return c.sfz.samples.size() == 1 ? xsflib::ReadWav(c.sfz.samples[0].wav).channels.at(0)
                                          : std::vector<int16_t>();
     };
 

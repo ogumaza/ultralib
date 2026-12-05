@@ -7,8 +7,11 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "seqlib/midi/encoder.h"
+
 #include "al_player_constants.h"
 #include "ultralib/n64/al_player.h"
+#include "ultralib/n64/midi.h"
 
 namespace ultralib::n64
 {
@@ -16,15 +19,8 @@ namespace ultralib::n64
 namespace
 {
 
-using al_player_constants::kStatusChannelPressure;
-using al_player_constants::kStatusNoteOn;
-using al_player_constants::kStatusProgram;
+namespace midi = seqlib::midi;
 
-constexpr uint8_t kStatusMeta = 0xFF;
-constexpr uint8_t kMetaTempo = 0x51;
-constexpr uint8_t kMetaEndOfTrack = 0x2F;
-constexpr uint8_t kMetaLoopStart = 0x2E;
-constexpr uint8_t kMetaLoopEnd = 0x2D;
 constexpr uint8_t kBlockCode = 0xFE;
 
 constexpr std::size_t kCompressedHeader = 68;
@@ -134,10 +130,10 @@ AlPlayer::SequenceEvent AlPlayer::CompressedTrackEvent(int track_number)
     SequenceEvent event;
     event.offset = track.block_length != 0 ? track.block_place : track.location;
     const uint8_t status = TrackByte(track_number);
-    if (status == kStatusMeta)
+    if (status == midi::status::kMeta)
     {
         const uint8_t type = TrackByte(track_number);
-        if (type == kMetaTempo)
+        if (type == midi::meta::kTempo)
         {
             event.type = SequenceEventType::kTempo;
             event.byte1 = TrackByte(track_number);
@@ -145,19 +141,19 @@ AlPlayer::SequenceEvent AlPlayer::CompressedTrackEvent(int track_number)
             event.byte3 = TrackByte(track_number);
             track.last_status = 0;
         }
-        else if (type == kMetaEndOfTrack)
+        else if (type == midi::meta::kEndOfTrack)
         {
             valid_tracks_ ^= 1U << track_number;
             event.type = valid_tracks_ != 0 ? SequenceEventType::kTrackEnd : SequenceEventType::kEnd;
         }
-        else if (type == kMetaLoopStart)
+        else if (type == kCompressedLoopStart)
         {
             TrackByte(track_number);
             TrackByte(track_number);
             track.last_status = 0;
             event.type = SequenceEventType::kLoopStart;
         }
-        else if (type == kMetaLoopEnd)
+        else if (type == kCompressedLoopEnd)
         {
             CompressedLoopEnd(track);
             track.last_status = 0;
@@ -180,11 +176,11 @@ AlPlayer::SequenceEvent AlPlayer::CompressedTrackEvent(int track_number)
         event.byte1 = status;
     }
 
-    const auto kind = static_cast<uint8_t>(event.status & 0xF0);
-    if (kind != kStatusProgram && kind != kStatusChannelPressure)
+    const auto kind = static_cast<uint8_t>(event.status & midi::status::kKindMask);
+    if (kind != midi::status::kProgram && kind != midi::status::kChannelPressure)
     {
         event.byte2 = TrackByte(track_number);
-        if (kind == kStatusNoteOn)
+        if (kind == midi::status::kNoteOn)
         {
             event.duration = TrackVarLen(track_number);
         }
@@ -341,10 +337,10 @@ AlPlayer::SequenceEvent AlPlayer::StandardNextEvent()
     standard_ticks_ += delta;
     event.offset = place_;
     const uint8_t status = StandardByte();
-    if (status == kStatusMeta)
+    if (status == midi::status::kMeta)
     {
         const uint8_t type = StandardByte();
-        if (type == kMetaTempo)
+        if (type == midi::meta::kTempo)
         {
             event.type = SequenceEventType::kTempo;
             StandardByte();
@@ -352,7 +348,7 @@ AlPlayer::SequenceEvent AlPlayer::StandardNextEvent()
             event.byte2 = StandardByte();
             event.byte3 = StandardByte();
         }
-        else if (type == kMetaEndOfTrack)
+        else if (type == midi::meta::kEndOfTrack)
         {
             event.type = SequenceEventType::kEnd;
             StandardByte();
@@ -384,8 +380,8 @@ AlPlayer::SequenceEvent AlPlayer::StandardNextEvent()
         event.byte1 = status;
     }
 
-    const auto kind = static_cast<uint8_t>(event.status & 0xF0);
-    if (kind != kStatusProgram && kind != kStatusChannelPressure)
+    const auto kind = static_cast<uint8_t>(event.status & midi::status::kKindMask);
+    if (kind != midi::status::kProgram && kind != midi::status::kChannelPressure)
     {
         event.byte2 = StandardByte();
     }

@@ -31,15 +31,16 @@
 namespace ultralib::n64
 {
 
-constexpr uint8_t kMidiMeta = 0xFF;
-constexpr uint8_t kMidiMetaEndOfTrack = 0x2F;
-constexpr uint8_t kMidiMetaTempo = 0x51;
 constexpr uint8_t kCompressedLoopStart = 0x2E;
 constexpr uint8_t kCompressedLoopEnd = 0x2D;
 
 // libultra's controllers that mark a standard MIDI file's loop.
 constexpr uint8_t kMidiLoopStartController = 102;
 constexpr uint8_t kMidiLoopEndController = 103;
+
+// The controllers that only HAL's player acts on: a scale of the channel's volume, and one of the player's.
+constexpr uint8_t kHalChannelScaleController = 8;
+constexpr uint8_t kHalPlayerScaleController = 21;
 
 // An event of a track. Two events compare equal whatever their places in a file.
 struct MidiEvent
@@ -74,6 +75,10 @@ struct MidiEvent
     // source. It's the place that a sequence player reads the event from.
     uint32_t file_offset = 0;
 };
+
+// Decodes events of a standard MIDI file's track from `bytes`, up to an end of track or the end of `bytes`. An event
+// that runs past `bytes` throws xsflib::FormatError.
+std::vector<MidiEvent> DecodeStandardEvents(std::span<const uint8_t> bytes);
 
 // A compressed MIDI file.
 class CompressedMidi

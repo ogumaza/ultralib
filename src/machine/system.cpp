@@ -753,10 +753,12 @@ std::span<const uint8_t> System::Rdram() const
 
 uint32_t System::ReadPhysical32(uint32_t paddr)
 {
+    // A word read returns the aligned word that contains the address. Past the end of RDRAM or the cartridge, it
+    // returns 0.
     paddr &= ~3u;
     if (paddr < kRdramRegisters)
     {
-        return paddr + 4 <= rdram_.size() ? xsflib::LoadBe32(rdram_.data() + paddr) : 0;
+        return xsflib::LoadBe32OrZero(rdram_, paddr);
     }
     if (paddr >= kSpDmem && paddr < kSpRegisters)
     {
@@ -765,8 +767,7 @@ uint32_t System::ReadPhysical32(uint32_t paddr)
     }
     if (paddr >= kCartRom && paddr < kPifRom)
     {
-        const uint32_t offset = paddr - kCartRom;
-        return offset + 4 <= rom_.size() ? xsflib::LoadBe32(rom_.data() + offset) : 0;
+        return xsflib::LoadBe32OrZero(rom_, paddr - kCartRom);
     }
 
     const bool coverage = coverage_enabled_;

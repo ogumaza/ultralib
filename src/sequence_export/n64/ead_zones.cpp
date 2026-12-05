@@ -6,6 +6,8 @@
 #include <span>
 #include <vector>
 
+#include "xsflib/bytes.h"
+
 #include "ead_shared.h"
 #include "n64/ead_common.h"
 #include "n64/ead_constants.h"
@@ -20,7 +22,6 @@ namespace
 {
 
 namespace n64 = ultralib::n64;
-using ead::Be16At;
 using ead::IsLater;
 using ead::kEnvelopeTop;
 using ead::kKeyOffset;
@@ -255,8 +256,9 @@ std::vector<Zone> EadZones(const EadPresetKey& key, const n64::EadBank& bank, co
         for (std::size_t place = static_cast<std::size_t>(key.envelope); place + 4 <= settings.sequence.size();
              place += 4)
         {
-            const n64::EadEnvelope::Point point = {static_cast<int16_t>(Be16At(settings.sequence, place)),
-                                                   static_cast<int16_t>(Be16At(settings.sequence, place + 2))};
+            const n64::EadEnvelope::Point point = {
+                static_cast<int16_t>(xsflib::LoadBe16OrZero(settings.sequence, place)),
+                static_cast<int16_t>(xsflib::LoadBe16OrZero(settings.sequence, place + 2))};
             channel_envelope.push_back(point);
             if (point.delay <= 0)
             {

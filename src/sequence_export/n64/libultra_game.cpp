@@ -9,11 +9,15 @@
 #include <utility>
 #include <vector>
 
+#include "seqlib/midi/performance.h"
 #include "xsflib/binary.h"
 #include "xsflib/bytes.h"
 
+#include "ultralib/n64/iguana_sound.h"
+#include "ultralib/n64/known_bugs.h"
 #include "ultralib/n64/rom_data.h"
 #include "ultralib/n64/seq_file.h"
+#include "ultralib/n64/ubi_midi.h"
 #include "ultralib/sequence_export/n64/libultra.h"
 
 namespace ultralib::sequence_export::n64
@@ -94,7 +98,7 @@ int SongVolume(std::span<const uint8_t> image, const LibultraProfile& profile, s
         return table.other;
     }
 
-    return xsflib::LoadBe16(image.data() + place);
+    return xsflib::LoadBe16(image.data() + place) * table.scale / table.divisor;
 }
 
 // The volume that Hudson's sound code gives the player for a song's volume byte v, read as signed: (v << 8) + 0xFF, or
@@ -175,6 +179,18 @@ std::unique_ptr<LibultraGame> LibultraGame::Open(std::span<const uint8_t> image,
             place += size;
         }
     }
+    else if (game->profile_.iguana_sounds)
+    {
+        for (const n64::IguanaSoundItem& item : n64::ReadIguanaSoundFile(image.subspan(game->profile_.sequences)))
+        {
+            if (n64::CompressedMidi::Matches(item.data))
+            {
+                game->songs_.emplace_back(item.data.begin(), item.data.end());
+                game->numbers_.push_back(item.number);
+                game->item_volumes_.push_back(item.volume);
+            }
+        }
+    }
     else if (game->profile_.rare_sequences)
     {
         const std::optional<std::size_t> place = n64::FindRareSequences(image);
@@ -207,10 +223,10 @@ std::unique_ptr<LibultraGame> LibultraGame::Open(std::span<const uint8_t> image,
         }
     }
 
-    game->banks_.push_back(game->ReadBanks(game->profile_.bank));
+    game->banks_.push_back(game->ReadBanks(game->profile_.bank, game->profile_.bank_address, game->profile_.samples));
     for (const LibultraSongSet& set : game->profile_.other_sets)
     {
-        game->banks_.push_back(game->ReadBanks(set.bank));
+        game->banks_.push_back(game->ReadBanks(set.bank, 0, 0));
     }
 
     for (std::size_t i = 0; i < game->records_.size(); i++)
@@ -225,10 +241,10 @@ std::unique_ptr<LibultraGame> LibultraGame::Open(std::span<const uint8_t> image,
     return game;
 }
 
-LibultraGame::Banks LibultraGame::ReadBanks(std::size_t offset) const
+LibultraGame::Banks LibultraGame::ReadBanks(std::size_t offset, uint32_t address, std::size_t samples) const
 {
     Banks banks;
-    banks.file = n64::BankFile::Parse(image_.subspan(offset));
+    banks.file = n64::BankFile::Parse(image_.subspan(offset), address);
     if (profile_.program_bend_range != 0)
     {
         for (const n64::Bank& bank : banks.file.banks)
@@ -244,15 +260,27 @@ LibultraGame::Banks LibultraGame::ReadBanks(std::size_t offset) const
         }
     }
 
-    const std::optional<std::size_t> samples = n64::FindBankSamples(image_, banks.file);
-    if (!samples)
+    if (samples != 0)
+    {
+        banks.samples = samples;
+
+        return banks;
+    }
+
+    const std::optional<std::size_t> found = n64::FindBankSamples(image_, banks.file);
+    if (!found)
     {
         throw xsflib::FormatError("the place of the bank's samples can't be found");
     }
 
-    banks.samples = *samples;
+    banks.samples = *found;
 
     return banks;
+}
+
+std::string LibultraGame::Label(std::size_t index, const std::string& settings) const
+{
+    return SequenceLabel(index < numbers_.size() ? numbers_[index] : index, settings);
 }
 
 std::size_t LibultraGame::SetSize(const LibultraSongSet& set) const
@@ -273,6 +301,18 @@ std::span<const uint8_t> LibultraGame::SongFile(std::size_t number) const
 
 std::vector<ntdlib::sequence_export::Sequence> LibultraGame::Sequences() const
 {
+    // Ubi's library plays lists of the file's songs.
+    if (!profile_.ubi_lists.empty())
+    {
+        std::vector<ntdlib::sequence_export::Sequence> lists;
+        for (std::size_t i = 0; i < profile_.ubi_lists.size(); i++)
+        {
+            lists.push_back({i, UbiListLabel(profile_.ubi_lists[i])});
+        }
+
+        return lists;
+    }
+
     // The songs that the profile lists, by their numbers in the file.
     const std::size_t first = std::min(profile_.first_song, songs_.size());
     const std::size_t end =
@@ -280,13 +320,13 @@ std::vector<ntdlib::sequence_export::Sequence> LibultraGame::Sequences() const
     std::vector<ntdlib::sequence_export::Sequence> sequences;
     for (std::size_t i = first; i < end; i++)
     {
-        sequences.push_back({i, SequenceLabel(i)});
+        sequences.push_back({i, Label(i, "")});
     }
 
     std::size_t index = songs_.size();
     for (const LibultraRateChange& change : profile_.rate_changes)
     {
-        sequences.push_back({index++, SequenceLabel(change.song, LibultraRateSettings(change))});
+        sequences.push_back({index++, Label(change.song, LibultraRateSettings(change))});
     }
 
     for (std::size_t set = 0; set < profile_.other_sets.size(); set++)
@@ -331,6 +371,16 @@ std::shared_ptr<const Wave> LibultraGame::WaveAt(Banks& banks, int32_t index) co
 
 Conversion LibultraGame::Convert(std::size_t index, const PerformOptions& options)
 {
+    if (!profile_.ubi_lists.empty())
+    {
+        if (index >= profile_.ubi_lists.size())
+        {
+            throw xsflib::FormatError("the game has no list " + std::to_string(index));
+        }
+
+        return ConvertUbiList(profile_.ubi_lists[index], options);
+    }
+
     // A rate change's track comes after the songs, and the other sets' songs after the rate changes.
     const LibultraRateChange* change = nullptr;
     std::size_t song_index = index;
@@ -368,7 +418,20 @@ Conversion LibultraGame::Convert(std::size_t index, const PerformOptions& option
     LibultraSettings settings;
     settings.player = profile_.player;
     settings.line_ramps = profile_.line_ramps;
-    settings.volume = record != nullptr ? HudsonVolume(record->volume) : SongVolume(image_, profile_, song_index);
+
+    if (record != nullptr)
+    {
+        settings.volume = HudsonVolume(record->volume);
+    }
+    else if (!item_volumes_.empty())
+    {
+        settings.volume = n64::IguanaMusicVolume(item_volumes_.at(song_index), profile_.music_setting);
+    }
+    else
+    {
+        settings.volume = SongVolume(image_, profile_, song_index);
+    }
+
     settings.oscillators = profile_.oscillators;
     settings.effect = profile_.effect;
     if (change != nullptr)
@@ -377,6 +440,14 @@ Conversion LibultraGame::Convert(std::size_t index, const PerformOptions& option
     }
 
     LibultraPerformance played = PerformLibultra(song, banks.file, bank, settings, options);
+    AddPresets(played, banks, settings);
+
+    return BuildFiles(std::move(played.performance), Label(song_index, label_settings), options.program,
+                      options.resampler_filter);
+}
+
+void LibultraGame::AddPresets(LibultraPerformance& played, Banks& banks, const LibultraSettings& settings) const
+{
     for (const int32_t instrument : played.instruments)
     {
         char name[32];
@@ -393,9 +464,93 @@ Conversion LibultraGame::Convert(std::size_t index, const PerformOptions& option
 
         played.performance.presets.push_back(std::move(preset));
     }
+}
 
-    return BuildFiles(std::move(played.performance), SequenceLabel(song_index, label_settings), options.program,
-                      options.resampler_filter);
+LibultraGame::UbiListFiles LibultraGame::UbiFiles(const UbiList& list) const
+{
+    const n64::UbiListOrder order = n64::WalkUbiList(list.items, list.loop_to);
+    UbiListFiles files;
+    for (const std::size_t item : order.intro)
+    {
+        files.files.push_back(songs_.at(list.items[item].file));
+    }
+
+    files.loop_start = files.files.size();
+    for (const std::size_t item : order.loop)
+    {
+        files.files.push_back(songs_.at(list.items[item].file));
+    }
+
+    return files;
+}
+
+n64::UbiPlaySettings LibultraGame::UbiSettings(const UbiList& list, xsflib::KnownBugSetting known_bugs) const
+{
+    // The library counts time in ticks of 1/22,050 s, whatever the output rate.
+    n64::UbiPlaySettings play;
+    play.velocity_scale = UbiListLevel(list).velocity_scale;
+    play.frame_microseconds = n64::UbiFrameMicroseconds(profile_.output_rate);
+    play.bugs = xsflib::KnownBugs(known_bugs, false);
+
+    return play;
+}
+
+n64::UbiSong LibultraGame::PlayUbiList(const UbiList& list, xsflib::KnownBugSetting known_bugs) const
+{
+    const UbiListFiles files = UbiFiles(list);
+
+    return n64::PlayUbiFiles(files.files, files.loop_start, UbiSettings(list, known_bugs));
+}
+
+n64::UbiCallLog LibultraGame::UbiListCalls(const UbiList& list, std::span<const uint32_t> frame_samples) const
+{
+    const UbiListFiles files = UbiFiles(list);
+
+    return n64::UbiCalls(files.files, files.loop_start, frame_samples,
+                         UbiSettings(list, xsflib::KnownBugSetting::kPlay));
+}
+
+n64::UbiLevel LibultraGame::UbiListLevel(const UbiList& list) const
+{
+    return n64::UbiMusicLevel((profile_.ubi_volume * list.volume) >> 7);
+}
+
+Conversion LibultraGame::ConvertUbiList(const UbiList& list, const PerformOptions& options)
+{
+    n64::UbiSong ubi = PlayUbiList(list, options.known_bugs);
+
+    LibultraSong song;
+    song.tracks.push_back(std::move(ubi.events));
+    song.division = ubi.division;
+    LibultraSettings settings;
+    settings.player = profile_.player;
+    settings.line_ramps = profile_.line_ramps;
+    settings.volume = UbiListLevel(list).player_volume;
+    settings.oscillators = profile_.oscillators;
+    settings.effect = profile_.effect;
+    settings.rate = static_cast<double>(profile_.output_rate) / n64::kUbiTickRate;
+    settings.output_gain = n64::kUbiOutputGain;
+
+    Banks& banks = banks_.at(0);
+    LibultraPerformance played = PerformLibultra(song, banks.file, banks.file.banks.at(0), settings, options);
+    if (ubi.fixed_early_controllers)
+    {
+        played.performance.AddFixedBug(n64::kUbiEarlyControllers);
+    }
+
+    // alSeqpSendMidi times an event from the player's next call, which comes 0 to 16 ms after the start of the
+    // library's frame (0x8000F984). The song times every event from the frame's start. A performance without notes
+    // has no times to shift.
+    const uint32_t notes = seqlib::midi::NoteCount(played.performance);
+    if (notes > 0)
+    {
+        played.performance
+            .approximations["event times (the game's player shifts each audio frame's events by 0 to 16 ms)"] = notes;
+    }
+
+    AddPresets(played, banks, settings);
+
+    return BuildFiles(std::move(played.performance), UbiListLabel(list), options.program, options.resampler_filter);
 }
 
 } // namespace ultralib::sequence_export::n64

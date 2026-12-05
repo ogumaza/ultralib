@@ -9,6 +9,7 @@
 #include <iterator>
 #include <vector>
 
+#include "seqlib/midi/encoder.h"
 #include "seqlib/midi/performance.h"
 
 #include "ultralib/n64/bank_file.h"
@@ -64,7 +65,7 @@ inline n64::MidiEvent Controller(uint32_t delta, int controller, int value)
 
 inline n64::MidiEvent EndOfTrack(uint32_t delta)
 {
-    return {.delta = delta, .status = n64::kMidiMeta, .type = n64::kMidiMetaEndOfTrack};
+    return {.delta = delta, .status = midi::status::kMeta, .type = midi::meta::kEndOfTrack};
 }
 
 inline LibultraPerformance Play(const std::vector<n64::MidiEvent>& track, const n64::BankFile& file,

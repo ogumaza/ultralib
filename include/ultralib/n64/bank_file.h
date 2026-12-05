@@ -13,6 +13,11 @@
 // The reader gathers each object once, in the order of the file's offsets, and keeps the file's bytes. The writer lays
 // the fields over those bytes at each object's offset. An unchanged file then comes back byte for byte. An object that
 // the reader never saw, or a list that grew past what its place holds, goes at the end of the file.
+//
+// A game can store the file with its objects' addresses in the place of their offsets: the file as the game's code
+// relocates it to the address where it maps the file. The flags of each bank, instrument, sound and wave are then 1.
+// Such a file reads with that address, and the writer gives it back with offsets and with each of those flags at 0:
+// libultra's alBnkfNew skips an object whose flags are set. The waves' places in the .tbl file stay offsets.
 
 #pragma once
 
@@ -158,9 +163,10 @@ struct BankFile
 {
     friend bool operator==(const BankFile&, const BankFile&) = default;
 
-    // Reads the file at the start of `data`. `data` can run on past the file. A file that isn't a bank file, or an
-    // object that leaves `data`, throws xsflib::FormatError.
-    static BankFile Parse(std::span<const uint8_t> data);
+    // Reads the file at the start of `data`. `data` can run on past the file. A file whose objects point to each other
+    // by their addresses reads with the file's `address`. 0 reads offsets. A file that isn't a bank file, or an object
+    // that leaves `data` or is before `address`, throws xsflib::FormatError.
+    static BankFile Parse(std::span<const uint8_t> data, uint32_t address = 0);
 
     // Whether `data` starts with a bank file that Parse reads.
     static bool Matches(std::span<const uint8_t> data);

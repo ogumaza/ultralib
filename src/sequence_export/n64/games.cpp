@@ -17,6 +17,7 @@ namespace
 {
 
 using ultralib::n64::AlEffect;
+using ultralib::n64::UbiListItem;
 
 // The table of the game's code that gives each song a volume. A run of the game's code holds it at 0x80024358. The
 // image keeps it compressed.
@@ -500,9 +501,214 @@ constexpr LibmusProfile kGex = {
     .song_list = kGexSongs,
 };
 
+// Toy Story 2: Buzz Lightyear to the Rescue! (USA, Rev 1). The game's code runs from 0x80006000, from 0x1000 in the
+// image. The function at 0x80019530 starts song n through the jump table of 23 cases at 0x800A12E0. Each case loads a
+// file by its name through 0x80085740 and starts it through the library's call at 0x8008D934. The game's table of
+// files, at 0xD8E70 in the image, gives each file's size, and the files follow one another at multiples of 8. Song 0
+// starts song 0x13 in the place of the table's first song (0x80019590). Case 0x16 is the first song's. The function at
+// 0x800191CC gives the songs a master volume of 223 times the byte at 0x801E22B2, through 0x80019080 and 0x8008D908.
+// The code at 0x80019FD0 to 0x8001A014 sets that byte to the game's music setting times 64 / 10. The setting starts at
+// 8 (0x8002E5D0). The byte is then 51, and the master volume 0x2C6D. 0x80019080 scales the volume by |n| / 16 while the
+// counter n at 0x800A33CC is under 16. The counter counts up from 0 over the first 16 frames after boot (0x8001A028).
+// Message 4 of the scheduler, which the SDK's scheduler sends when reset is pressed, sets it to -16 for a fade out
+// (0x80008F84). No song starts in either fade: runs of the game have the counter at 16 when its songs start. The song's
+// volume, pan scale and tempo scale stay at 0x80.
+constexpr std::array kToyStory2Songs = {
+    LibmusSong{.start = 0xEED68, .end = 0xF5175},   // tunes\ahouse2.bin
+    LibmusSong{.start = 0x14F750, .end = 0x15904C}, // tunes\neighbhd.bin
+    LibmusSong{.start = 0x15CB78, .end = 0x161CC9}, // tunes\slimebos.bin
+    LibmusSong{.start = 0x130CB0, .end = 0x136178}, // tunes\consite.bin
+    LibmusSong{.start = 0xF5178, .end = 0xFDF2A},   // tunes\alley.bin
+    LibmusSong{.start = 0x10C1C8, .end = 0x11AF31}, // tunes\baron.bin
+    LibmusSong{.start = 0x16F108, .end = 0x17C776}, // tunes\toybarn.bin
+    LibmusSong{.start = 0x161CD0, .end = 0x169C2B}, // tunes\spacelab.bin
+    LibmusSong{.start = 0x11AF38, .end = 0x11FBF9}, // tunes\buzvbuz.bin
+    LibmusSong{.start = 0x104428, .end = 0x10C1C7}, // tunes\andyhse3.bin
+    LibmusSong{.start = 0xFDF30, .end = 0x104424},  // tunes\alpenths.bin
+    LibmusSong{.start = 0x11FC00, .end = 0x128405}, // tunes\buzvzorg.bin
+    LibmusSong{.start = 0x136178, .end = 0x13DA25}, // tunes\conveyor.bin
+    LibmusSong{.start = 0x169C30, .end = 0x16F107}, // tunes\tarmac.bin
+    LibmusSong{.start = 0x159050, .end = 0x15CB73}, // tunes\prospect.bin
+    LibmusSong{.start = 0x1404B0, .end = 0x14573B}, // tunes\miniboss.bin
+    LibmusSong{.start = 0x145740, .end = 0x14F74F}, // tunes\minirace.bin
+    LibmusSong{.start = 0x1400F0, .end = 0x1404AD}, // tunes\gameover.bin
+    LibmusSong{.start = 0x128408, .end = 0x130CAF}, // tunes\complete.bin
+    LibmusSong{.start = 0x13DA28, .end = 0x1400EB}, // tunes\friend.bin
+    LibmusSong{.start = 0x17C778, .end = 0x17D09B}, // tunes\levcomp.bin
+    LibmusSong{.start = 0x17D0A0, .end = 0x17D984}, // tunes\title.bin
+};
+
+// The game's code gives the library the table of waves in tunes\ts2.ptr and the samples at 0x786D40 in the image, in
+// the call at 0x80019344.
+constexpr std::array kToyStory2Banks = {LibmusBankPlace{.pointers = 0xDDCF8, .samples = 0x786D40}};
+
+constexpr LibmusProfile kToyStory2 = {
+    .output_rate = 22047,
+    .master_volume = 0x2C6D,
+    .banks = kToyStory2Banks,
+    .song_list = kToyStory2Songs,
+};
+
 // The stereo songs of Super Real Mahjong VS.
 constexpr std::array kSuperRealMahjongVsSets = {
     LibultraSongSet{.first_song = 0, .song_count = 13, .bank = 0x8E040},
+};
+
+// Goin' Quackers' lists, in the order of the game's records at 0x8016B71C to 0x80173084. Each item gives the file of a
+// sequence, and for a stretch that repeats, its marks and its count.
+constexpr std::array kGoinQuackersItems = {
+    UbiListItem{.file = 0x00},
+    UbiListItem{.file = 0x01},
+    UbiListItem{.file = 0x02},
+    UbiListItem{.file = 0x03},
+    UbiListItem{.file = 0x04},
+    UbiListItem{.file = 0x05},
+    UbiListItem{.file = 0x06},
+    UbiListItem{.file = 0x00},
+    UbiListItem{.file = 0x07},
+    UbiListItem{.file = 0x05},
+    UbiListItem{.file = 0x08},
+    UbiListItem{.file = 0x09},
+    UbiListItem{.file = 0x0A},
+    UbiListItem{.file = 0x0B},
+    UbiListItem{.file = 0x0C},
+    UbiListItem{.file = 0x05},
+    UbiListItem{.file = 0x0D, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x0E},
+    UbiListItem{.file = 0x05},
+    UbiListItem{.file = 0x0F, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x10},
+    UbiListItem{.file = 0x11, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x12},
+    UbiListItem{.file = 0x13},
+    UbiListItem{.file = 0x05},
+    UbiListItem{.file = 0x14},
+    UbiListItem{.file = 0x15},
+    UbiListItem{.file = 0x16},
+    UbiListItem{.file = 0x0F},
+    UbiListItem{.file = 0x03},
+    UbiListItem{.file = 0x17},
+    UbiListItem{.file = 0x18},
+    UbiListItem{.file = 0x19},
+    UbiListItem{.file = 0x1A},
+    UbiListItem{.file = 0x00},
+    UbiListItem{.file = 0x1B},
+    UbiListItem{.file = 0x00},
+    UbiListItem{.file = 0x1C},
+    UbiListItem{.file = 0x00},
+    UbiListItem{.file = 0x1D},
+    UbiListItem{.file = 0x1E},
+    UbiListItem{.file = 0x1F},
+    UbiListItem{.file = 0x00},
+    UbiListItem{.file = 0x20},
+    UbiListItem{.file = 0x21},
+    UbiListItem{.file = 0x09},
+    UbiListItem{.file = 0x1F},
+    UbiListItem{.file = 0x22},
+    UbiListItem{.file = 0x1F},
+    UbiListItem{.file = 0x23},
+    UbiListItem{.file = 0x1F},
+    UbiListItem{.file = 0x24, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x09},
+    UbiListItem{.file = 0x25},
+    UbiListItem{.file = 0x09},
+    UbiListItem{.file = 0x26},
+    UbiListItem{.file = 0x09},
+    UbiListItem{.file = 0x27},
+    UbiListItem{.file = 0x0B},
+    UbiListItem{.file = 0x28, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x29},
+    UbiListItem{.file = 0x0B},
+    UbiListItem{.file = 0x2A, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x2B},
+    UbiListItem{.file = 0x2C, .repeat_start = true, .repeat_end = true, .repeats = 2},
+    UbiListItem{.file = 0x0B},
+    UbiListItem{.file = 0x2D, .repeat_start = true, .repeat_end = true, .repeats = 2},
+    UbiListItem{.file = 0x2E, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x2F, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x30},
+    UbiListItem{.file = 0x2C},
+    UbiListItem{.file = 0x0B},
+    UbiListItem{.file = 0x31, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x32, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x0B},
+    UbiListItem{.file = 0x33},
+    UbiListItem{.file = 0x0B},
+    UbiListItem{.file = 0x34},
+    UbiListItem{.file = 0x0B},
+    UbiListItem{.file = 0x35},
+    UbiListItem{.file = 0x00},
+    UbiListItem{.file = 0x36},
+    UbiListItem{.file = 0x05},
+    UbiListItem{.file = 0x0D},
+    UbiListItem{.file = 0x09},
+    UbiListItem{.file = 0x37},
+    UbiListItem{.file = 0x0B},
+    UbiListItem{.file = 0x2D},
+    UbiListItem{.file = 0x03},
+    UbiListItem{.file = 0x38},
+    UbiListItem{.file = 0x39},
+    UbiListItem{.file = 0x3A},
+    UbiListItem{.file = 0x3B},
+    UbiListItem{.file = 0x05},
+    UbiListItem{.file = 0x3C, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x13},
+    UbiListItem{.file = 0x05},
+    UbiListItem{.file = 0x3D},
+    UbiListItem{.file = 0x3E},
+    UbiListItem{.file = 0x3D},
+    UbiListItem{.file = 0x3F},
+    UbiListItem{.file = 0x3E},
+    UbiListItem{.file = 0x3F},
+    UbiListItem{.file = 0x00},
+    UbiListItem{.file = 0x40},
+    UbiListItem{.file = 0x36},
+    UbiListItem{.file = 0x41},
+    UbiListItem{.file = 0x09},
+    UbiListItem{.file = 0x42, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x43, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x42},
+    UbiListItem{.file = 0x43},
+    UbiListItem{.file = 0x09},
+    UbiListItem{.file = 0x44, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x45, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x44},
+    UbiListItem{.file = 0x45},
+    UbiListItem{.file = 0x09},
+    UbiListItem{.file = 0x46, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x47, .repeat_start = true, .repeat_end = true, .repeats = 1},
+    UbiListItem{.file = 0x46},
+    UbiListItem{.file = 0x47},
+};
+
+constexpr UbiList GoinQuackersList(uint32_t id, uint8_t volume, std::size_t first, std::size_t count)
+{
+    return {.id = id, .volume = volume, .items = std::span(kGoinQuackersItems).subspan(first, count)};
+}
+
+constexpr std::array kGoinQuackersLists = {
+    GoinQuackersList(0x003F0008, 0x7F, 0, 3),   GoinQuackersList(0x004B0002, 0x7F, 3, 2),
+    GoinQuackersList(0x00400025, 0x7F, 5, 2),   GoinQuackersList(0x003F0017, 0x7F, 7, 2),
+    GoinQuackersList(0x00400012, 0x7F, 9, 2),   GoinQuackersList(0x00420011, 0x7F, 11, 2),
+    GoinQuackersList(0x00410016, 0x7F, 13, 2),  GoinQuackersList(0x00400019, 0x7F, 15, 3),
+    GoinQuackersList(0x00400020, 0x7F, 18, 4),  GoinQuackersList(0x00400026, 0x7F, 22, 2),
+    GoinQuackersList(0x00400015, 0x6E, 24, 3),  GoinQuackersList(0x004B000A, 0x7F, 27, 2),
+    GoinQuackersList(0x004B0007, 0x7F, 29, 2),  GoinQuackersList(0x00450002, 0x7F, 31, 3),
+    GoinQuackersList(0x003F0012, 0x7F, 34, 2),  GoinQuackersList(0x003F0013, 0x7F, 36, 2),
+    GoinQuackersList(0x003F0014, 0x7F, 38, 2),  GoinQuackersList(0x00420027, 0x7F, 40, 2),
+    GoinQuackersList(0x003F000D, 0x7F, 42, 3),  GoinQuackersList(0x00420002, 0x7F, 45, 7),
+    GoinQuackersList(0x00420013, 0x66, 52, 2),  GoinQuackersList(0x0042001D, 0x7F, 54, 2),
+    GoinQuackersList(0x0042001C, 0x7F, 56, 2),  GoinQuackersList(0x00410003, 0x7F, 58, 3),
+    GoinQuackersList(0x00410007, 0x7F, 61, 4),  GoinQuackersList(0x0041000E, 0x7F, 65, 4),
+    GoinQuackersList(0x0041001E, 0x7F, 69, 2),  GoinQuackersList(0x00410013, 0x7F, 71, 3),
+    GoinQuackersList(0x0041001B, 0x7F, 74, 2),  GoinQuackersList(0x0041001C, 0x7F, 76, 2),
+    GoinQuackersList(0x0041001D, 0x7F, 78, 2),  GoinQuackersList(0x003F0015, 0x7F, 80, 2),
+    GoinQuackersList(0x00400023, 0x7F, 82, 2),  GoinQuackersList(0x00420018, 0x7F, 84, 2),
+    GoinQuackersList(0x00410017, 0x7F, 86, 2),  GoinQuackersList(0x004B0004, 0x7F, 88, 2),
+    GoinQuackersList(0x00430002, 0x7F, 90, 3),  GoinQuackersList(0x0040000F, 0x7F, 93, 3),
+    GoinQuackersList(0x0040000B, 0x7F, 96, 7),  GoinQuackersList(0x003F0001, 0x6E, 103, 4),
+    GoinQuackersList(0x00420016, 0x7F, 107, 5), GoinQuackersList(0x00420023, 0x6E, 112, 5),
+    GoinQuackersList(0x00420025, 0x7F, 117, 5),
 };
 
 const std::array kProfiles = {
@@ -538,6 +744,18 @@ const std::array kProfiles = {
                              .volume = 0x42D7,
                              .effect = AlEffect::kSmallRoom}},
 
+    // Donald Duck: Goin' Quackers (USA). Ubi Soft's SND library feeds its ALSeqPlayer at 0x80166350, which has no
+    // oscillators. The function at 0x800A3BAC starts a list, and the game's code gives every list a volume of 79
+    // (0x800A3DCC). Its synthesizer at 0x800DB0E0 has a custom effect of eight sections on the auxiliary bus.
+    GameProfile{.sha1 = "f992a60c6e28ba818900e008faab01739715ae74",
+                .libultra = {.output_rate = 22047,
+                             .sequences = 0x1E6FAC,
+                             .bank = 0xCC120,
+                             .player = LibultraPlayer::kUbi,
+                             .effect = AlEffect::kCustom,
+                             .ubi_lists = kGoinQuackersLists,
+                             .ubi_volume = 79}},
+
     // GoldenEye 007 (USA). The game's code gives its player a volume for each song, from a table in its data. Its
     // players have no oscillators. Its synthesizer has a custom effect of six sections on the auxiliary bus. The
     // stages' second tracks play on a second player at the same time, when the game turns them up.
@@ -560,6 +778,43 @@ const std::array kProfiles = {
                              .volume = 0x7F00,
                              .oscillators = true,
                              .effect = AlEffect::kCustom}},
+
+    // South Park (USA). Iguana Entertainment's sound code plays the songs on libultra's compressed sequence player. Its
+    // code runs at the addresses that the game maps through the TLB. The music code's sound file is at 0x8D4D44 in the
+    // image. The code at 0x002731DC starts a song: it finds the song's item by its number, gives the player the song's
+    // volume through the music setting (0x002732F4), and plays it on the bank at 0x004848EC. The bank file is at
+    // 0x100014 in the image, with the addresses of its objects at the place 0x00480014 where the game maps it. The
+    // synthesizer's sample callback at 0x0026E954 reads each wave from the image at its offset plus 0x136DCC, the value
+    // that the code at 0x0026EBA8 sets. The player has no oscillators. The synthesizer has a custom effect of six
+    // sections on the auxiliary bus. The game sets each channel's send to 0 before it plays a song. The sequences then
+    // set the sends.
+    GameProfile{.sha1 = "42d7350d1f9040c5546f481c4d650b99a23aadbc",
+                .libultra = {.output_rate = 22047,
+                             .sequences = 0x8D4D44,
+                             .bank = 0x100014,
+                             .effect = AlEffect::kCustom,
+                             .iguana_sounds = true,
+                             .bank_address = 0x00480014,
+                             .samples = 0x136DCC}},
+
+    // Super Robot Spirits (Japan). The code at 0x80004564 sets up the sound. The code at 0x80001444 passes it the
+    // sequence file, the bank file and the bank's samples. The game plays every song on its first player. The code at
+    // 0x800046FC sets the player's volume from a record of 18 bytes for each song at 0x800341C4 (0x34DC4 in the image).
+    // The other 16 bytes of a record are pans that the game applies only under an option that is off at boot. Each
+    // record's volume is the song's volume at 0x80034350 times the music volume of the options / 5. The music volume is
+    // the byte at 0x80033B10, and the options' code at 0xBA34A4 in the image writes the records. The music volume is 4
+    // at boot, and the title's code (0x800DE0B0, from 0xBD00C0 in the image) scales the records for it. The two tables
+    // contain the same volumes in the image. A third loop of the title's code also scales 432 halfwords at
+    // 0x8003797C+8i+4 by 4/5. These are probably the volumes of sound effects. No sequence plays those effects. The
+    // player has no oscillators. The synthesizer has a custom effect of 11 sections on the auxiliary bus, from the
+    // parameters at 0x80034034.
+    GameProfile{.sha1 = "3bf62a1a48716708a5831ce47fb8c1a41dc365e6",
+                .libultra = {.output_rate = 22047,
+                             .sequences = 0x1F7460,
+                             .bank = 0x411A0,
+                             .volumes = {.offset = 0x34DC4, .stride = 18, .count = 22, .scale = 4, .divisor = 5},
+                             .effect = AlEffect::kCustom,
+                             .samples = 0x4FD40}},
 
     // Hey You, Pikachu! (USA). The game's code at 0x800059E4 reads its 45 standard MIDI files on a player of its
     // developer. The synthesizer's bus has a custom effect of six sections.
@@ -598,6 +853,8 @@ const std::array kProfiles = {
     GameProfile{.sha1 = "508dfc2d4caa42b6f6de5263d0aed5e44ac7966a", .ead = &kWaveRace64},
     // Gex 64: Enter the Gecko.
     GameProfile{.sha1 = "16042cd0dfa5439ca436f1bf05ebfb7e9f730cda", .libmus = &kGex},
+    // Toy Story 2: Buzz Lightyear to the Rescue! (USA, Rev 1).
+    GameProfile{.sha1 = "486dbb2e6068065a7b354a21089e889de0970ec8", .libmus = &kToyStory2},
 
     // Eleven Beat (Aleck64). The songs play on libultra's compressed sequence player, under Hudson's sound code. The
     // game gives its synthesizer a rate of 32006 and the SDK's small room on the auxiliary bus, in the configuration
@@ -733,6 +990,11 @@ std::string Joined(const std::vector<std::string>& parts)
 std::string SequenceLabel(std::size_t index)
 {
     return "Sequence " + xsflib::Hex(static_cast<uint32_t>(index), 2, true);
+}
+
+std::string UbiListLabel(const UbiList& list)
+{
+    return "List " + xsflib::Hex(list.id, 2, true);
 }
 
 std::string SequenceLabel(std::size_t index, const std::string& settings)

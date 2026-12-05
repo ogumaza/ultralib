@@ -11,6 +11,9 @@
 #include <cstdint>
 #include <span>
 
+#include "seqlib/midi/controllers.h"
+#include "seqlib/midi/encoder.h"
+
 #include "ambrella_player_constants.h"
 
 namespace ultralib::n64
@@ -19,23 +22,8 @@ namespace ultralib::n64
 namespace
 {
 
-using ambrella_player_constants::kControllerDataHigh;
-using ambrella_player_constants::kControllerDataLow;
-using ambrella_player_constants::kControllerExpression;
-using ambrella_player_constants::kControllerFxMix;
-using ambrella_player_constants::kControllerModulation;
-using ambrella_player_constants::kControllerNotesOff;
-using ambrella_player_constants::kControllerPan;
-using ambrella_player_constants::kControllerPanLow;
-using ambrella_player_constants::kControllerParameterHigh;
-using ambrella_player_constants::kControllerParameterLow;
-using ambrella_player_constants::kControllerPortamento;
-using ambrella_player_constants::kControllerPortamentoKey;
-using ambrella_player_constants::kControllerPortamentoTime;
-using ambrella_player_constants::kControllerReset;
-using ambrella_player_constants::kControllerSoundOff;
-using ambrella_player_constants::kControllerSustain;
-using ambrella_player_constants::kControllerVolume;
+namespace midi = seqlib::midi;
+
 using ambrella_player_constants::kDeviceControl;
 using ambrella_player_constants::kFadeMessage;
 using ambrella_player_constants::kFadeTimeUnits;
@@ -43,13 +31,6 @@ using ambrella_player_constants::kMasterVolumeMessage;
 using ambrella_player_constants::kMaximum7Bit;
 using ambrella_player_constants::kMicroseconds;
 using ambrella_player_constants::kPedalDown;
-using ambrella_player_constants::kStatusBend;
-using ambrella_player_constants::kStatusController;
-using ambrella_player_constants::kStatusMeta;
-using ambrella_player_constants::kStatusNoteOff;
-using ambrella_player_constants::kStatusNoteOn;
-using ambrella_player_constants::kStatusProgram;
-using ambrella_player_constants::kStatusSystem;
 using ambrella_player_constants::kUniversalRealTime;
 
 constexpr int16_t kVoicePriority = 5;
@@ -256,11 +237,11 @@ void AmbrellaPlayer::Dispatch(AlSynth& synth, Player& player)
     }
 
     const auto& event = player.event;
-    const uint8_t kind = event[0] & 0xF0;
-    const int channel = event[0] & 0x0F;
+    const uint8_t kind = event[0] & midi::status::kKindMask;
+    const int channel = event[0] & midi::status::kChannelMask;
     switch (kind)
     {
-    case kStatusNoteOn:
+    case midi::status::kNoteOn:
         if (event[2] != 0)
         {
             NoteOn(synth, player, channel, event[1], event[2]);
@@ -271,15 +252,15 @@ void AmbrellaPlayer::Dispatch(AlSynth& synth, Player& player)
         }
         break;
 
-    case kStatusNoteOff:
+    case midi::status::kNoteOff:
         NoteOff(synth, player, channel, event[1]);
         break;
 
-    case kStatusController:
+    case midi::status::kControl:
         Controller(synth, player, channel, event[1], event[2]);
         break;
 
-    case kStatusProgram:
+    case midi::status::kProgram:
         {
             const Bank& bank = bank_.file->banks[bank_.bank];
             if (event[1] < bank.instruments.size())
@@ -289,16 +270,16 @@ void AmbrellaPlayer::Dispatch(AlSynth& synth, Player& player)
             break;
         }
 
-    case kStatusBend:
+    case midi::status::kPitchBend:
         player.channels[static_cast<std::size_t>(channel)].bend = static_cast<uint16_t>((event[2] << 7) | event[1]);
         break;
 
-    case kStatusSystem:
-        if (event[0] == kStatusMeta)
+    case midi::status::kSysEx:
+        if (event[0] == midi::status::kMeta)
         {
             ResetPlayer(synth, player);
         }
-        else if (event[0] == kStatusSystem)
+        else if (event[0] == midi::status::kSysEx)
         {
             SystemMessage(player);
         }
@@ -476,54 +457,54 @@ void AmbrellaPlayer::Controller(AlSynth& synth, Player& player, int channel, uin
 
     switch (controller)
     {
-    case kControllerModulation:
+    case midi::cc::kModulation:
         held.vibrato_depth = value;
         held.tremolo_depth = value;
         break;
 
-    case kControllerPortamentoTime:
+    case midi::cc::kPortamentoTime:
         held.portamento_time = value;
         break;
 
-    case kControllerDataHigh:
+    case midi::cc::kDataEntry:
         set_data(false, value);
         break;
 
-    case kControllerDataLow:
+    case midi::cc::kDataEntryLsb:
         set_data(true, value);
         break;
 
-    case kControllerVolume:
+    case midi::cc::kVolume:
         held.volume = value;
         break;
 
-    case kControllerPan:
+    case midi::cc::kPan:
         held.pan = static_cast<uint16_t>(value << 7);
         update_pans();
         break;
 
-    case kControllerPanLow:
+    case midi::cc::kPanLsb:
         held.pan = static_cast<uint16_t>((held.pan & 0x3F80) | value);
         update_pans();
         break;
 
-    case kControllerExpression:
+    case midi::cc::kExpression:
         held.expression = static_cast<uint16_t>(value << 7);
         break;
 
-    case kControllerSustain:
+    case midi::cc::kSustain:
         SetSustain(synth, player, channel, value);
         break;
 
-    case kControllerPortamento:
+    case midi::cc::kPortamento:
         held.portamento = value;
         break;
 
-    case kControllerPortamentoKey:
+    case midi::cc::kPortamentoControl:
         held.last_key = value;
         break;
 
-    case kControllerFxMix:
+    case midi::cc::kReverb:
         held.fx_mix = value;
         for (int index = player.head; index != -1; index = voices_[static_cast<std::size_t>(index)].next)
         {
@@ -535,15 +516,15 @@ void AmbrellaPlayer::Controller(AlSynth& synth, Player& player, int channel, uin
         }
         break;
 
-    case kControllerParameterLow:
+    case midi::cc::kRpnLsb:
         held.parameter_low = value;
         break;
 
-    case kControllerParameterHigh:
+    case midi::cc::kRpnMsb:
         held.parameter_high = value;
         break;
 
-    case kControllerSoundOff:
+    case midi::cc::kAllSoundOff:
         for (int index = player.head; index != -1;)
         {
             const int next = voices_[static_cast<std::size_t>(index)].next;
@@ -556,11 +537,11 @@ void AmbrellaPlayer::Controller(AlSynth& synth, Player& player, int channel, uin
         }
         break;
 
-    case kControllerReset:
+    case midi::cc::kResetAllControllers:
         ResetControllers(synth, player, channel);
         break;
 
-    case kControllerNotesOff:
+    case midi::cc::kAllNotesOff:
         for (int index = player.head; index != -1;)
         {
             const int next = voices_[static_cast<std::size_t>(index)].next;

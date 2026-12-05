@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-// Short programs under the options that a USF set runs with. Each check follows a rule of the legacy players: BREAK,
-// the stale IP2 of a state and the AI's latch, and the tables of TLB pages.
+// Short programs under the options that an N64 PSF set runs with. Each check follows a rule of the legacy players:
+// BREAK, the stale IP2 of a state and the AI's latch, and the tables of TLB pages.
 
 #include <algorithm>
 #include <cstddef>

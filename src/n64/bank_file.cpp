@@ -39,7 +39,7 @@ constexpr int32_t kMaxSampleRate = 100000;
 class Parser
 {
 public:
-    explicit Parser(std::span<const uint8_t> data) : reader_(data, true)
+    Parser(std::span<const uint8_t> data, uint32_t address) : reader_(data, true), address_(address)
     {
     }
 
@@ -54,7 +54,7 @@ public:
         Extend(kBanksOffset + count * 4);
         for (std::size_t i = 0; i < count; i++)
         {
-            const uint32_t offset = reader_.U32(kBanksOffset + i * 4);
+            const uint32_t offset = Offset(reader_.U32(kBanksOffset + i * 4));
             if (offset == 0)
             {
                 throw xsflib::FormatError("bank " + std::to_string(i) + " of a bank file has no offset");
@@ -70,6 +70,31 @@ public:
     }
 
 private:
+    // The offset in the file of an object that a field points to. A file at an address contains the objects' addresses.
+    // 0 points to no object.
+    uint32_t Offset(uint32_t pointer) const
+    {
+        if (pointer == 0 || address_ == 0)
+        {
+            return pointer;
+        }
+
+        if (pointer < address_)
+        {
+            throw xsflib::FormatError("an object of a bank file is before the file's address");
+        }
+
+        return pointer - address_;
+    }
+
+    // An object's flags. libultra's alBnkfNew sets them once it has relocated the object, and skips an object whose
+    // flags are set. A file at an address reads as the file of offsets that the writer gives back, with each flags
+    // byte at 0.
+    uint8_t Flags(std::size_t at) const
+    {
+        return address_ != 0 ? uint8_t{0} : reader_.U8(at);
+    }
+
     void Extend(std::size_t end)
     {
         reader_.Sub(0, end);
@@ -83,17 +108,17 @@ private:
 
         Bank bank;
         bank.offset = offset;
-        bank.flags = reader_.U8(offset + 2);
+        bank.flags = Flags(offset + 2);
         bank.padding = reader_.U8(offset + 3);
         bank.sample_rate = reader_.S32(offset + 4);
         bank.capacity = count;
 
-        const uint32_t percussion = reader_.U32(offset + 8);
+        const uint32_t percussion = Offset(reader_.U32(offset + 8));
         bank.percussion = percussion == 0 ? kNoObject : ParseInstrument(percussion);
         bank.instruments.reserve(count);
         for (std::size_t i = 0; i < count; i++)
         {
-            const uint32_t instrument = reader_.U32(offset + kBankHeaderSize + i * 4);
+            const uint32_t instrument = Offset(reader_.U32(offset + kBankHeaderSize + i * 4));
             bank.instruments.push_back(instrument == 0 ? kNoObject : ParseInstrument(instrument));
         }
 
@@ -116,7 +141,7 @@ private:
         instrument.volume = reader_.U8(offset);
         instrument.pan = reader_.U8(offset + 1);
         instrument.priority = reader_.U8(offset + 2);
-        instrument.flags = reader_.U8(offset + 3);
+        instrument.flags = Flags(offset + 3);
         instrument.tremolo_type = reader_.U8(offset + 4);
         instrument.tremolo_rate = reader_.U8(offset + 5);
         instrument.tremolo_depth = reader_.U8(offset + 6);
@@ -130,7 +155,7 @@ private:
         instrument.sounds.reserve(count);
         for (std::size_t i = 0; i < count; i++)
         {
-            const uint32_t sound = reader_.U32(offset + kInstrumentHeaderSize + i * 4);
+            const uint32_t sound = Offset(reader_.U32(offset + kInstrumentHeaderSize + i * 4));
             if (sound == 0)
             {
                 throw xsflib::FormatError("an instrument of a bank file has a sound without an offset");
@@ -158,12 +183,12 @@ private:
 
         BankSound sound;
         sound.offset = offset;
-        sound.envelope = ParseEnvelope(reader_.U32(offset));
-        sound.key_map = ParseKeyMap(reader_.U32(offset + 4));
-        sound.wave = ParseWave(reader_.U32(offset + 8));
+        sound.envelope = ParseEnvelope(Offset(reader_.U32(offset)));
+        sound.key_map = ParseKeyMap(Offset(reader_.U32(offset + 4)));
+        sound.wave = ParseWave(Offset(reader_.U32(offset + 8)));
         sound.pan = reader_.U8(offset + 12);
         sound.volume = reader_.U8(offset + 13);
-        sound.flags = reader_.U8(offset + 14);
+        sound.flags = Flags(offset + 14);
 
         const auto index = static_cast<int32_t>(file_.sounds.size());
         sounds_[offset] = index;
@@ -253,13 +278,13 @@ private:
         wave.base = reader_.U32(offset);
         wave.length = reader_.U32(offset + 4);
         wave.type = reader_.U8(offset + 8);
-        wave.flags = reader_.U8(offset + 9);
+        wave.flags = Flags(offset + 9);
 
-        const uint32_t loop = reader_.U32(offset + 12);
+        const uint32_t loop = Offset(reader_.U32(offset + 12));
         if (wave.type == kWaveVadpcm)
         {
             wave.loop = ParseLoop(loop, true);
-            wave.book = ParseBook(reader_.U32(offset + 16));
+            wave.book = ParseBook(Offset(reader_.U32(offset + 16)));
         }
         else if (wave.type == kWaveRaw16)
         {
@@ -328,6 +353,7 @@ private:
     }
 
     xsflib::Reader reader_;
+    uint32_t address_ = 0;
     BankFile file_;
     std::size_t end_ = 0;
     std::map<uint32_t, int32_t> instruments_;
@@ -482,9 +508,9 @@ void WriteBank(Layout& layout, Bank& bank, const BankFile& placed)
 
 } // namespace
 
-BankFile BankFile::Parse(std::span<const uint8_t> data)
+BankFile BankFile::Parse(std::span<const uint8_t> data, uint32_t address)
 {
-    return Parser(data).Parse();
+    return Parser(data, address).Parse();
 }
 
 bool BankFile::Matches(std::span<const uint8_t> data)

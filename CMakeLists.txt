@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20)
-project(ultralib VERSION 2.0.0 LANGUAGES C CXX)
+project(ultralib VERSION 3.0.0 LANGUAGES C CXX)
 
 # CMake 3.20 has no PROJECT_IS_TOP_LEVEL. ultralib is the top-level project when the build starts in its folder.
 if (CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
@@ -34,7 +34,7 @@ if (NOT TARGET xsflib::common)
         set(XSFLIB_INSTALL ${ULTRALIB_INSTALL})
         add_subdirectory(externals/ntdlib/externals/xsflib)
     else()
-        find_package(xsflib 1.12 REQUIRED)
+        find_package(xsflib 1.15 REQUIRED)
     endif()
 endif()
 if (ULTRALIB_SOUND AND NOT TARGET ntdlib::common)
@@ -43,14 +43,14 @@ if (ULTRALIB_SOUND AND NOT TARGET ntdlib::common)
         set(NTDLIB_INSTALL ${ULTRALIB_INSTALL})
         add_subdirectory(externals/ntdlib)
     else()
-        find_package(ntdlib 7.0 REQUIRED)
+        find_package(ntdlib 10.0 REQUIRED)
     endif()
 endif()
 
 # seqlib, for the MIDI writers of the sound modules and for the conversions. A build of ultralib alone takes the copy
 # that xsflib adds from its submodule, or finds an installed seqlib.
 if (ULTRALIB_SOUND AND NOT TARGET seqlib::seqlib)
-    find_package(seqlib 1.5 REQUIRED)
+    find_package(seqlib 2.2 REQUIRED)
 endif()
 
 if (ULTRALIB_TESTS)
@@ -126,9 +126,9 @@ if (ULTRALIB_SOUND)
     endfunction()
 
     # The readers and writers of libultra's sequence banks and bank files, of standard and compressed MIDI, of VADPCM
-    # samples and of the banks of Nintendo EAD's sound engines, and the reader of those engines' sequences. The library
-    # also contains the models of the games' sound engines and of the audio microcodes, and a player of those models for
-    # a host.
+    # samples and of the banks of Nintendo EAD's sound engines, and the readers of those engines' sequences and of
+    # Iguana Entertainment's sound files. The library also contains the models of the games' sound engines and of the
+    # audio microcodes, and a player of those models for a host.
     xsflib_add_project_library(ultralib n64 src/n64/al_player.cpp src/n64/al_player_midi.cpp
                                src/n64/al_player_sequences.cpp src/n64/al_player_voices.cpp src/n64/al_synth.cpp
                                src/n64/al_synth_compact.cpp src/n64/al_synth_standard.cpp src/n64/ambrella_player.cpp
@@ -141,16 +141,18 @@ if (ULTRALIB_SOUND)
                                src/n64/ead_middle.cpp src/n64/ead_middle_scripts.cpp src/n64/ead_middle_synthesis.cpp
                                src/n64/ead_middle_voices.cpp src/n64/ead_script.cpp src/n64/ead_tables.cpp
                                src/n64/enhanced_mix.cpp src/n64/enhanced_mix_ops.cpp src/n64/frame_player.cpp
-                               src/n64/midi.cpp src/n64/mus_files.cpp src/n64/mus_late_player.cpp src/n64/mus_player.cpp
+                               src/n64/iguana_sound.cpp src/n64/midi.cpp src/n64/mus_files.cpp
+                               src/n64/mus_late_player.cpp src/n64/mus_player.cpp
                                src/n64/rom_data.cpp src/n64/sbn.cpp src/n64/sbn_player.cpp
                                src/n64/sbn_player_synthesis.cpp src/n64/sbn_player_tracks.cpp
-                               src/n64/sbn_player_voices.cpp src/n64/seq_file.cpp src/n64/vadpcm.cpp)
+                               src/n64/sbn_player_voices.cpp src/n64/seq_file.cpp src/n64/ubi_midi.cpp
+                               src/n64/vadpcm.cpp)
     target_link_libraries(ultralib_n64 PUBLIC xsflib::common PRIVATE ntdlib::common ntdlib::wave seqlib::seqlib)
     set(ULTRALIB_N64_ROUNDING_SOURCES src/n64/al_synth.cpp src/n64/al_synth_compact.cpp src/n64/al_synth_standard.cpp
                                     src/n64/compact_synthesis.cpp src/n64/ead_later.cpp src/n64/ead_later_layers.cpp
                                     src/n64/ead_later_reverb.cpp src/n64/ead_later_scripts.cpp
                                     src/n64/ead_later_synthesis.cpp src/n64/ead_later_voices.cpp src/n64/mus_files.cpp
-                                    src/n64/mus_late_player.cpp src/n64/mus_player.cpp)
+                                    src/n64/mus_late_player.cpp src/n64/mus_player.cpp src/n64/ubi_midi.cpp)
     ultralib_follow_rounding_mode(${ULTRALIB_N64_ROUNDING_SOURCES})
     xsflib_add_project_test(ultralib n64_formats ultralib::n64)
     xsflib_add_project_test(ultralib n64_ead ultralib::n64)
@@ -162,6 +164,7 @@ if (ULTRALIB_SOUND)
     xsflib_add_project_test(ultralib n64_frame_player ultralib::n64)
     xsflib_add_project_test(ultralib n64_rom_data ultralib::n64)
     xsflib_add_project_test(ultralib n64_sbn ultralib::n64)
+    xsflib_add_project_test(ultralib n64_ubi ultralib::n64 seqlib::seqlib)
 endif()
 
 # The conversion of the N64's sound data to MIDI, SoundFont 2 and SFZ files, from a cartridge image or an Aleck64

@@ -15,6 +15,8 @@
 #include <utility>
 #include <vector>
 
+#include "seqlib/envelope_fall.h"
+#include "seqlib/sf2/units.h"
 #include "xsflib/binary.h"
 #include "xsflib/bytes.h"
 
@@ -128,22 +130,20 @@ EnvelopeShape PressShape(std::span<const uint8_t> press, std::span<const int32_t
     return shape;
 }
 
-// The energy of a release list from a level of 1, in microseconds at that level. `from` is the amplitude that the
-// release starts from, for a list whose levels aren't relative to it.
+// The energy of a release list from a level of 1, in microseconds at that level (seqlib's envelope_fall.h). `from` is
+// the amplitude that the release starts from, for a list whose levels aren't relative to it.
 double ReleaseEnergy(std::span<const uint8_t> release, std::span<const int32_t> times, double from)
 {
     bool relative = release.size() > 1 && (release[1] & kRelativeLevel) != 0;
-    double before = 1.0;
-    double energy = 0.0;
+    std::vector<seqlib::FallPoint> points = {{.time = 0.0, .amplitude = 1.0}};
     for (std::size_t at = 0; at + 1 < release.size() && release[at] < kFirstEnvelopeCommand; at += 2)
     {
         const double level = (release[at + 1] & kLevelMask) / kEnvelopeScale;
-        const double next = relative ? level * level : level * level / std::max(from, 1e-6);
-        energy += TimeOf(times, release[at]) * (before * before + before * next + next * next) / 3.0;
-        before = next;
+        points.push_back({.time = points.back().time + TimeOf(times, release[at]),
+                          .amplitude = relative ? level * level : level * level / std::max(from, 1e-6)});
     }
 
-    return energy;
+    return seqlib::LinesEnergy(points);
 }
 
 // A zone's envelope and level.
@@ -156,10 +156,9 @@ void FitSbnEnvelope(Zone& zone, const SbnSound& sound, std::span<const uint8_t> 
     const double level = FitEnvelope(zone, shape, updates_per_second, 0.0);
     const double held = shape.points.back().level > 0.0 ? shape.points.back().level : level;
 
-    // SoundFont's release falls 100 dB in a straight line of dB. A fall that takes T seconds holds T / (10 ln 10) of
-    // energy at a level of 1. The zone's release holds the energy of the game's list.
-    constexpr double kEnergyTo100Db = 10.0 * std::numbers::ln10;
-    zone.release_ms = kEnergyTo100Db * ReleaseEnergy(sound.release, times, held) * 1000.0 / updates_per_second;
+    // The zone's release has the energy of the game's list.
+    zone.release_ms = seqlib::sf2::kEnvelopeFallDb /
+                      seqlib::FallRateOfEnergy(ReleaseEnergy(sound.release, times, held) * 1000.0 / updates_per_second);
     zone.gain = level * kFullVoice * kFullVoice;
 }
 

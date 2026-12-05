@@ -5,7 +5,6 @@
 
 #pragma once
 
-#include <numbers>
 #include <vector>
 
 #include "ultralib/sequence_export/n64/instruments.h"
@@ -13,9 +12,10 @@
 namespace ultralib::sequence_export::n64
 {
 
-// A straight line from a level to nothing, whose square is the amplitude, has the energy of a release in a straight
-// line of decibels that falls 100 dB in this many times the line's time (2 ln 10).
-inline constexpr double kSquaredLineTo100Db = 2.0 * std::numbers::ln10;
+// The milliseconds of a SoundFont release that has the energy of a straight line from a level to nothing in `line_ms`,
+// whose square is the amplitude: (1 - t / T)^4 has an energy of T / 5 (seqlib's envelope_fall.h). The release falls
+// 100 dB in 2 ln 10 times the line's time.
+double SquaredLineReleaseMs(double line_ms);
 
 // Where an envelope stands, on the scale whose square is the note's amplitude.
 struct EnvelopePoint

@@ -14,6 +14,10 @@ ultralib is under the MIT licence (`LICENSE`). Its dependencies and the code it 
 Binary distributions must include the MIT notices of ultralib and of the libraries that they link: xsflib always, and
 ntdlib and seqlib with the sound modules. CC0 asks for no notice. The credit above is given all the same.
 
+The reader of ROM sets (`ultralib::rom_set`) links `xsflib::rom_set`. xsflib builds that library with
+[zlib](https://zlib.net), under the zlib licence. xsflib's `THIRD-PARTY-NOTICES.md` lists the libraries that xsflib uses. The
+zlib licence requires no notice in binaries.
+
 ## Licence texts
 
 ### xsflib

@@ -676,6 +676,11 @@ void ChannelReader::SetEnvelope(std::size_t at)
     }
 }
 
+// A note's release starts at its tick. The player starts a note in the first frame whose time is past the note's tick.
+// The players of Mario Tennis and Toy Story 2 start a release the same way (`end_after_note_off` of
+// MusLatePlayerConfig), so the ticks keep the length that those players give a note. The other players start a release
+// in the frame that reaches its tick, one frame sooner where a frame ends on the tick exactly. The ticks of the file
+// can't show the frames.
 void ChannelReader::EndCurrentNote(uint32_t tick)
 {
     if (sounding_)
@@ -803,6 +808,8 @@ void ChannelReader::StartNote(int note)
         }
     }
 
+    // The note is silent from its start, as in the players that send a pitch before a volume (`pitch_before_volume`),
+    // such as those of Mario Tennis and Toy Story 2. The other players give the note one frame of its volume first.
     if (semitones > kHighestSemitones)
     {
         heard = 0;

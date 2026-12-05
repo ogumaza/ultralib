@@ -19,6 +19,7 @@
 #include "ntdlib/sequence_export/performance_base.h"
 #include "seqlib/pcm.h"
 #include "seqlib/sfz/track_file.h"
+#include "xsflib/known_bugs.h"
 
 namespace ultralib::sequence_export::n64
 {
@@ -95,6 +96,10 @@ struct PerformOptions
     // Whether the samples of the SoundFont and of the SFZ files go through the resampler's low-pass (ResamplerLowPass).
     // Without it, they contain the waves as the game decodes them.
     bool resampler_filter = true;
+
+    // How the conversion plays the known bugs of the driver (xsflib/known_bugs.h), from --fix-driver-bugs. The
+    // conversion resolves the setting as a run in the console's mode: KnownBugs(known_bugs, false).
+    xsflib::KnownBugSetting known_bugs = xsflib::KnownBugSetting::kFollowMode;
 };
 
 // The files of a converted sequence, its performance, and the counts and warnings for the report.

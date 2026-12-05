@@ -128,6 +128,26 @@ void TestUnusedInstrumentsStayOut()
     Check(played.instruments.empty(), "an instrument that plays no note gets no preset");
 }
 
+// A program on an empty slot of the bank: Ubi's player then plays no note on the channel until the next program. The
+// SDK's player keeps the instrument before.
+void TestEmptyProgramSlot()
+{
+    n64::BankFile file = SmallBank(kHeldEnvelope);
+    file.banks[0].instruments.push_back(n64::kNoObject);
+    const n64::MidiEvent empty = {.status = 0xC0, .data1 = 1};
+    const n64::MidiEvent first = {.status = 0xC0, .data1 = 0};
+    const std::vector<n64::MidiEvent> track = {
+        empty, NoteOn(0, 60, 100, 24), first, NoteOn(48, 62, 100, 24), EndOfTrack(48),
+    };
+
+    const LibultraSettings ubi = {.player = ultralib::sequence_export::n64::LibultraPlayer::kUbi};
+    const std::vector<midi::TrackEvent> ubi_ons =
+        EventsOfKind(Play(track, file, {}, ubi).performance, midi::EventKind::kNoteOn);
+    const std::vector<midi::TrackEvent> sdk_ons = EventsOfKind(Play(track, file).performance, midi::EventKind::kNoteOn);
+    Check(ubi_ons.size() == 1 && ubi_ons[0].key == 62, "Ubi's player plays nothing on an empty slot");
+    Check(sdk_ons.size() == 2, "the SDK's player keeps the instrument before an empty slot");
+}
+
 void TestControllers()
 {
     const n64::BankFile file = SmallBank(kHeldEnvelope);
@@ -218,6 +238,13 @@ void TestZones()
     const Zone* half = ZoneAt(quieter, 60, 100);
     const double ratio = 16383.0 / 32767.0;
     Check(half != nullptr && Near(half->gain, full * ratio * ratio, 1e-6), "the player's volume");
+
+    // A game's code that doubles each finished buffer doubles every zone's level, and the envelope stays the same.
+    settings.output_gain = 2.0;
+    const std::vector<Zone> doubled = ultralib::sequence_export::n64::LibultraZones(file, 0, settings, waves);
+    const Zone* twice = ZoneAt(doubled, 60, 100);
+    Check(twice != nullptr && Near(twice->gain, 2.0 * full * ratio * ratio, 1e-6), "the output gain");
+    Check(twice != nullptr && twice->release_ms == half->release_ms, "the output gain keeps the envelope");
 }
 
 void TestEnvelope()
@@ -348,6 +375,23 @@ void TestLineRampApproximation()
     Check(releases.performance.approximations.contains(fitted), "a release alone counts");
     Check(holds.performance.approximations.empty(), "an envelope that holds needs no fit");
     Check(multiplies.performance.approximations.empty(), "a library that multiplies has no straight ramps");
+}
+
+void TestScaledOutputApproximation()
+{
+    const std::string unwrapped = "where the scaled mix passes full scale, the game wraps it";
+    const std::vector<n64::MidiEvent> track = {NoteOn(0, 60, 100, 24), EndOfTrack(48)};
+    const std::vector<n64::MidiEvent> empty = {EndOfTrack(48)};
+    LibultraSettings settings;
+    const LibultraPerformance plain = Play(track, SmallBank(kHeldEnvelope), {}, settings);
+    settings.output_gain = 2.0;
+    const LibultraPerformance doubled = Play(track, SmallBank(kHeldEnvelope), {}, settings);
+    const LibultraPerformance silent = Play(empty, SmallBank(kHeldEnvelope), {}, settings);
+
+    Check(!plain.performance.approximations.contains(unwrapped), "an unscaled output can't wrap");
+    Check(!silent.performance.approximations.contains(unwrapped), "a performance without notes can't wrap");
+    const std::map<std::string, uint32_t>& approximations = doubled.performance.approximations;
+    Check(approximations.contains(unwrapped) && approximations.at(unwrapped) == 1, "a scaled output counts once");
 }
 
 void TestOscillators()
@@ -562,6 +606,7 @@ int main()
                                         TestEnvelope();
                                         TestLineRampEnvelope();
                                         TestLineRampApproximation();
+                                        TestScaledOutputApproximation();
                                         TestOscillators();
                                         TestAmbrellaLoop();
                                         TestAmbrellaControllers();
@@ -569,5 +614,6 @@ int main()
                                         TestAmbrellaNoteOff();
                                         TestAmbrellaZones();
                                         TestHalScales();
+                                        TestEmptyProgramSlot();
                                     });
 }

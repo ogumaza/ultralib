@@ -434,6 +434,10 @@ Conversion LibultraGame::Convert(std::size_t index, const PerformOptions& option
 
     settings.oscillators = profile_.oscillators;
     settings.effect = profile_.effect;
+    settings.form = profile_.form;
+    settings.output_rate = static_cast<int>(profile_.output_rate);
+    settings.custom_effect = profile_.custom_effect;
+    settings.effect_frame_samples = profile_.effect_frame_samples;
     if (change != nullptr)
     {
         settings.rate = change->rate;
@@ -528,6 +532,10 @@ Conversion LibultraGame::ConvertUbiList(const UbiList& list, const PerformOption
     settings.volume = UbiListLevel(list).player_volume;
     settings.oscillators = profile_.oscillators;
     settings.effect = profile_.effect;
+    settings.form = profile_.form;
+    settings.output_rate = static_cast<int>(profile_.output_rate);
+    settings.custom_effect = profile_.custom_effect;
+    settings.effect_frame_samples = profile_.effect_frame_samples;
     settings.rate = static_cast<double>(profile_.output_rate) / n64::kUbiTickRate;
     settings.output_gain = n64::kUbiOutputGain;
 

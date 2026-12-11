@@ -93,6 +93,12 @@ struct EadPerformSettings
     int tempo_change = 0;         // the later engine's change of tempo that the game's code sets, in beats a minute
     EadGameCall call;             // what the game's code changes while the sequence plays, in the later engine
 
+    // The reverb time of each reverb of the session that the sequence plays in, in the order of the game's table, where
+    // a model gives one. A channel whose reverb index names none of them plays dry and sends nothing. The early engine
+    // has one reverb for every channel. Empty where the profile has no sessions: every channel sends, and the piece
+    // gets no time.
+    std::vector<std::optional<double>> reverb_times;
+
     // What the game's code writes to the later engine's ports before the sequence starts. -1 stands for nothing.
     std::array<int, 8> ports = {-1, -1, -1, -1, -1, -1, -1, -1};
 

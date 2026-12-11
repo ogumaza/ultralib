@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20)
-project(ultralib VERSION 3.0.0 LANGUAGES C CXX)
+project(ultralib VERSION 3.1.0 LANGUAGES C CXX)
 
 # CMake 3.20 has no PROJECT_IS_TOP_LEVEL. ultralib is the top-level project when the build starts in its folder.
 if (CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
@@ -140,8 +140,8 @@ if (ULTRALIB_SOUND)
                                src/n64/ead_later_synthesis.cpp src/n64/ead_later_tables.cpp src/n64/ead_later_voices.cpp
                                src/n64/ead_middle.cpp src/n64/ead_middle_scripts.cpp src/n64/ead_middle_synthesis.cpp
                                src/n64/ead_middle_voices.cpp src/n64/ead_script.cpp src/n64/ead_tables.cpp
-                               src/n64/enhanced_mix.cpp src/n64/enhanced_mix_ops.cpp src/n64/frame_player.cpp
-                               src/n64/iguana_sound.cpp src/n64/midi.cpp src/n64/mus_files.cpp
+                               src/n64/effect_response.cpp src/n64/enhanced_mix.cpp src/n64/enhanced_mix_ops.cpp
+                               src/n64/frame_player.cpp src/n64/iguana_sound.cpp src/n64/midi.cpp src/n64/mus_files.cpp
                                src/n64/mus_late_player.cpp src/n64/mus_player.cpp
                                src/n64/rom_data.cpp src/n64/sbn.cpp src/n64/sbn_player.cpp
                                src/n64/sbn_player_synthesis.cpp src/n64/sbn_player_tracks.cpp
@@ -158,6 +158,7 @@ if (ULTRALIB_SOUND)
     xsflib_add_project_test(ultralib n64_ead ultralib::n64)
     xsflib_add_project_test(ultralib n64_al_player ultralib::n64 seqlib::seqlib)
     xsflib_add_project_test(ultralib n64_ambrella ultralib::n64 seqlib::seqlib)
+    xsflib_add_project_test(ultralib n64_effect_response ultralib::n64)
     xsflib_add_project_test(ultralib n64_enhanced ultralib::n64)
     xsflib_add_project_test(ultralib n64_mus ultralib::n64)
     xsflib_add_project_test(ultralib n64_audio ultralib::n64)
@@ -186,6 +187,7 @@ if (ULTRALIB_SEQUENCE_EXPORT AND TARGET xsflib::rom_set)
         src/sequence_export/n64/libultra.cpp
         src/sequence_export/n64/libultra_game.cpp
         src/sequence_export/n64/resampler_low_pass.cpp
+        src/sequence_export/n64/reverb_times.cpp
         src/sequence_export/n64/rsp_audio.cpp
         src/sequence_export/n64/sbn.cpp
         src/sequence_export/n64/sbn_game.cpp
@@ -198,6 +200,7 @@ if (ULTRALIB_SEQUENCE_EXPORT AND TARGET xsflib::rom_set)
     xsflib_add_project_test(ultralib sequence_export_n64_libmus ultralib::sequence_export_n64)
     xsflib_add_project_test(ultralib sequence_export_n64_libultra ultralib::sequence_export_n64)
     xsflib_add_project_test(ultralib sequence_export_n64_libultra_loops ultralib::sequence_export_n64)
+    xsflib_add_project_test(ultralib sequence_export_n64_reverb_times ultralib::sequence_export_n64)
     xsflib_add_project_test(ultralib sequence_export_n64_sbn ultralib::sequence_export_n64)
 endif()
 

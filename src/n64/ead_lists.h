@@ -50,6 +50,9 @@ constexpr uint32_t kOpEnvSetup2 = 0x16;
 constexpr uint32_t kOpDecodeBytes = 0x17;
 constexpr uint32_t kOpNegate = 0x19;
 
+// The opcode of a load as AudioCommand::Opcode() reads it: the load of Mario Kart 64's lists and of the later engine's.
+constexpr auto kLoadOpcode = static_cast<uint8_t>(kOpLoad);
+
 // A command's first word: the opcode, a byte and a halfword.
 inline uint32_t Word0(uint32_t opcode, uint32_t middle, uint32_t low)
 {

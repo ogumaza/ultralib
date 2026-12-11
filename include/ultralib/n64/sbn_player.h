@@ -63,6 +63,12 @@ public:
     static constexpr int kBuses = 4;
     static constexpr int kChunkSamples = 184;
 
+    // The bus of the music's player. A song's command 0xE3 sets the effect of that bus.
+    static constexpr int kMusicBus = 0;
+
+    // The buses that the music's player names by index: the commands 0xE6 and 0xF7 take an index, and -1 names no bus.
+    static constexpr std::array<int8_t, 4> kMusicEffectBuses = {0, 3, -1, -1};
+
     // The archive must outlive the player and its copies. `memory` holds the image at its kImageBase.
     SbnPlayer(const SbnPlayerConfig& config, const SbnArchive& archive, AudioMemory& memory);
 
@@ -79,6 +85,16 @@ public:
 
     // What the game writes: the mix of a song's linked tracks.
     void SetProximityMix(int player, uint32_t mix);
+
+    // What the game writes: a request for effect `type` on `bus`. The engine loads the effect at the next chunk, as for
+    // a song's command.
+    void SetBusEffect(int bus, uint8_t type);
+
+    // The address in the work area of the sample `ahead` samples past the input of the next chunk, in the delay line of
+    // the effect on `side` (0 the left, 1 the right) of `bus`. A negative `ahead` goes behind the input, and the place
+    // wraps within the line. A run of the game's code writes a sample there between two lists
+    // (EffectImpulse::line_places).
+    uint32_t EffectLinePlace(int bus, int side, int ahead) const;
 
     // Appends the commands of a frame of `samples` output samples, a multiple of 184, to `list`, saving them at
     // `output`. Runs the players and the voices for each chunk.

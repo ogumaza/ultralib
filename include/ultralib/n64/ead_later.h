@@ -34,6 +34,7 @@
 #include "ultralib/n64/ead_early.h"
 #include "ultralib/n64/ead_list_kind.h"
 #include "ultralib/n64/ead_reverb_item.h"
+#include "ultralib/n64/effect_line.h"
 
 namespace ultralib::n64
 {
@@ -147,6 +148,9 @@ public:
     // Appends the commands of a frame of `samples` output samples to `list`, saving them at `output`. Runs the updates
     // of that frame.
     void RunFrame(AudioList& list, AudioMemory& memory, uint32_t output, int samples);
+
+    // The delay line of reverb `reverb` on `side` (0 the left, 1 the right).
+    EffectLine ReverbLine(int reverb, int side) const;
 
     int UpdatesPerFrame() const;
     int TempoLimit() const;

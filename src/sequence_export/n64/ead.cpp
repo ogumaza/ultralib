@@ -10,11 +10,13 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "ntdlib/sequence_export/steps/reverb_times.h"
 #include "seqlib/midi/recorder.h"
 #include "xsflib/bytes.h"
 
@@ -31,6 +33,7 @@ namespace
 
 namespace n64 = ultralib::n64;
 namespace midi = seqlib::midi;
+namespace steps = ntdlib::sequence_export::steps;
 using ead::IsLater;
 using ead::kKeyOffset;
 using ead::kPitchScaleSteps;
@@ -173,6 +176,7 @@ struct Channel
     int pan = 64;
     int pan_weight = 128;
     int reverb = 0;
+    int reverb_index = 0; // the reverb of the session that the channel's notes send to
     int envelope = -1;
     int release_rate = -1;
     int sustain = 0;
@@ -280,6 +284,8 @@ private:
     void SendEveryLevel();
     void ApplyCallPanWeights();
     void ApplyCallVolume();
+    int ReverbOf(const Channel& channel) const;
+    uint8_t SendOf(const Channel& channel) const;
     void SendReverb(std::size_t index);
     void AdvanceTime();
     void SetVolume(int value);
@@ -294,6 +300,7 @@ private:
     void Tick();
     void SlideLoop();
     void Finish();
+    void SetReverbTimes();
 
     // A script's load of another sequence into its bytes. It takes some frames, and a port then says it has finished.
     struct SlowLoad
@@ -358,6 +365,7 @@ private:
     std::unordered_map<uint64_t, uint32_t> seen_;
     std::optional<midi::Performance::Loop> loop_;
     std::optional<uint32_t> stop_tick_;
+    std::unordered_map<uint32_t, int> note_reverbs_; // the reverb that each note sends to, by the note's ID
 };
 
 ScriptCommand Performer::Read(uint32_t pc, ScriptLevel level, bool large_notes)
@@ -712,6 +720,23 @@ void Performer::SendPans(std::size_t index)
     }
 }
 
+// The reverb of the session that a channel's notes send to. The early engine has one. The others take the low two bits
+// of the channel's reverb index.
+int Performer::ReverbOf(const Channel& channel) const
+{
+    return settings_.engine == n64::EadEngine::kEarly ? 0 : channel.reverb_index & 3;
+}
+
+// A channel's send to its reverb. The engines mix a note whose reverb the session doesn't have only into the dry
+// signal.
+uint8_t Performer::SendOf(const Channel& channel) const
+{
+    const bool dry =
+        !settings_.reverb_times.empty() && static_cast<std::size_t>(ReverbOf(channel)) >= settings_.reverb_times.size();
+
+    return dry ? 0 : static_cast<uint8_t>(std::clamp(channel.reverb, 0, 127));
+}
+
 void Performer::SendReverb(std::size_t index)
 {
     const Channel& channel = channels_[index];
@@ -719,8 +744,8 @@ void Performer::SendReverb(std::size_t index)
     {
         if (layer.sounding)
         {
-            recorder_.SendSetting(out_.performance, outputs_[index], tick_, midi::EventKind::kReverb,
-                                  static_cast<uint8_t>(std::clamp(channel.reverb, 0, 127)), layer.part);
+            recorder_.SendSetting(out_.performance, outputs_[index], tick_, midi::EventKind::kReverb, SendOf(channel),
+                                  layer.part);
         }
     }
 }
@@ -839,8 +864,7 @@ void Performer::StartNote(std::size_t channel_index, Layer& layer, uint32_t pres
     recorder_.SendSetting(performance, output, tick_, midi::EventKind::kExpression,
                           ControllerFor(channel.volume_scale * fade_ * fade_scale_, settings_.levels));
     recorder_.SendSetting(performance, output, tick_, midi::EventKind::kPan, layer.pan_value);
-    recorder_.SendSetting(performance, output, tick_, midi::EventKind::kReverb,
-                          static_cast<uint8_t>(std::clamp(channel.reverb, 0, 127)));
+    recorder_.SendSetting(performance, output, tick_, midi::EventKind::kReverb, SendOf(channel));
     recorder_.SendPitch(performance, output, tick_, static_cast<float>(semitones));
     if (channel.volume > 1.0 || channel.volume_scale * fade_ * fade_scale_ > 1.0)
     {
@@ -849,6 +873,7 @@ void Performer::StartNote(std::size_t channel_index, Layer& layer, uint32_t pres
 
     layer.note = recorder_.NoteOn(performance, output, tick_, layer.key,
                                   static_cast<uint8_t>(std::clamp(layer.velocity, 1, 127)));
+    note_reverbs_[layer.note] = ReverbOf(channel);
     last_note_tick_ = tick_;
     any_note_ = true;
 
@@ -1372,6 +1397,7 @@ void Performer::RunChannelCommand(std::size_t index, const ScriptCommand& comman
         channel.pan = command.bytes[4];
         channel.pan_weight = command.bytes[5];
         channel.reverb = command.bytes[6];
+        channel.reverb_index = command.bytes[7];
         SendPans(index);
         SendReverb(index);
         break;
@@ -1384,6 +1410,7 @@ void Performer::RunChannelCommand(std::size_t index, const ScriptCommand& comman
             channel.pan = parameters[4];
             channel.pan_weight = parameters[5];
             channel.reverb = parameters[6];
+            channel.reverb_index = parameters[7];
             SendPans(index);
             SendReverb(index);
         }
@@ -1444,6 +1471,11 @@ void Performer::RunChannelCommand(std::size_t index, const ScriptCommand& comman
 
     case ScriptOp::kReverb:
         channel.reverb = arg;
+        SendReverb(index);
+        break;
+
+    case ScriptOp::kReverbIndex:
+        channel.reverb_index = arg;
         SendReverb(index);
         break;
 
@@ -2281,6 +2313,7 @@ uint64_t Performer::StateHash() const
         add(channel.pan);
         add(channel.pan_weight);
         add(channel.reverb);
+        add(channel.reverb_index);
         add(channel.envelope);
         add(channel.release_rate);
         add(channel.vibrato_rate);
@@ -2422,6 +2455,33 @@ void Performer::Finish()
 
     performance.approximations = recorder_.Approximations();
     performance.warnings = recorder_.Warnings();
+    SetReverbTimes();
+}
+
+// Sets the piece's reverb time to that of the reverb with the most sends (R-F4F). Each reverb of the engines is one
+// delay with feedback for each side.
+void Performer::SetReverbTimes()
+{
+    std::vector<steps::ReverbEffect> effects;
+    for (std::size_t reverb = 0; reverb < settings_.reverb_times.size(); reverb++)
+    {
+        const auto counts = [this, reverb](uint32_t note)
+        {
+            const auto found = note_reverbs_.find(note);
+            return found != note_reverbs_.end() && static_cast<std::size_t>(found->second) == reverb;
+        };
+
+        steps::ReverbEffect& effect = effects.emplace_back();
+        effect.name = "the delay of reverb " + std::to_string(reverb);
+        effect.kind = steps::ReverbKind::kEcho;
+        effect.sends = steps::SendsOf(out_.performance, counts);
+        if (const std::optional<double> seconds = settings_.reverb_times[reverb])
+        {
+            effect.times = {{.tick = 0, .seconds = *seconds}};
+        }
+    }
+
+    steps::SetReverbTimes(out_.performance, effects);
 }
 
 EadPerformance Performer::Run()

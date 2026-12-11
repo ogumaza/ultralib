@@ -15,6 +15,7 @@
 #include "ultralib/n64/seq_file.h"
 #include "ultralib/n64/vadpcm.h"
 #include "ultralib/sequence_export/n64/ead.h"
+#include "ultralib/sequence_export/n64/reverb_times.h"
 #include "ultralib/sequence_export/n64/wave.h"
 
 namespace ultralib::sequence_export::n64
@@ -25,6 +26,66 @@ namespace
 
 namespace n64 = ultralib::n64;
 using ead::IsLater;
+
+// The scale that `profile`'s game gives the player of `sequence`.
+double PlayerVolume(const EadProfile& profile, std::size_t sequence)
+{
+    if (sequence < profile.sequence_player_volumes.size() && profile.sequence_player_volumes[sequence] > 0.0F)
+    {
+        return profile.sequence_player_volumes[sequence];
+    }
+
+    return profile.player_volume;
+}
+
+// The reverb times of the session that `profile`'s game plays `sequence` in, from the engine's model at the session's
+// output rate. The runs take the output rate for the session's rate. Only the length of their frames depends on it.
+std::vector<std::optional<double>> SessionReverbTimes(const EadProfile& profile, std::size_t sequence)
+{
+    if (profile.sessions.empty())
+    {
+        return {};
+    }
+
+    const std::size_t number = sequence < profile.sequence_sessions.size() ? profile.sequence_sessions[sequence] : 0;
+    const EadSession& session = profile.sessions[number];
+    const double output_rate = session.output_rate > 0.0 ? session.output_rate : profile.output_rate;
+    const auto rate = static_cast<int>(output_rate);
+    std::vector<std::optional<double>> times;
+    if (profile.engine == n64::EadEngine::kEarly)
+    {
+        n64::EadEarlyConfig config;
+        config.ai_frequency = rate;
+        config.reverb_window = session.reverbs.empty() ? 0 : session.reverbs.front().window * 64;
+        config.reverb_gain = session.reverbs.empty() ? 0 : session.reverbs.front().gain;
+        times.push_back(EadEarlyEffectTime(config));
+    }
+    else if (profile.engine == n64::EadEngine::kMiddle)
+    {
+        n64::EadMiddleConfig config;
+        config.frequency = rate;
+        config.standard_microcode = profile.standard_microcode;
+        config.reverbs.assign(session.reverbs.begin(), session.reverbs.end());
+        for (std::size_t reverb = 0; reverb < config.reverbs.size(); reverb++)
+        {
+            times.push_back(EadMiddleEffectTime(config, static_cast<int>(reverb), output_rate));
+        }
+    }
+    else
+    {
+        n64::EadLaterConfig config;
+        config.version =
+            profile.engine == n64::EadEngine::kLater ? n64::EadLaterVersion::kOcarina : n64::EadLaterVersion::kMajora;
+        config.sampling_frequency = rate;
+        config.reverbs.assign(session.later_reverbs.begin(), session.later_reverbs.end());
+        for (std::size_t reverb = 0; reverb < config.reverbs.size(); reverb++)
+        {
+            times.push_back(EadLaterEffectTime(config, static_cast<int>(reverb), output_rate));
+        }
+    }
+
+    return times;
+}
 
 } // namespace
 
@@ -274,12 +335,14 @@ Conversion EadGame::ConvertTrack(const EadTrack& track, const std::string& name,
     settings.clock.updates_per_frame = profile_.updates_per_frame;
     settings.clock.output_rate = profile_.output_rate;
     settings.clock.wave_rate = profile_.wave_rate;
-    settings.player_scale = profile_.player_volume;
+    const double player_volume = PlayerVolume(profile_, track.sequence);
+    settings.player_scale = player_volume;
     settings.variation = track.variation;
     settings.silent_channels = track.silent_channels;
     settings.tempo_change = track.tempo_change;
     std::ranges::copy(track.ports, settings.ports.begin());
     settings.call = track.call;
+    settings.reverb_times = SessionReverbTimes(profile_, track.sequence);
     settings.sequences = sequences_;
     settings.bank_sets = bank_sets_;
     if (later_files_)
@@ -302,7 +365,7 @@ Conversion EadGame::ConvertTrack(const EadTrack& track, const std::string& name,
             level = image_[profile_.player_levels_indirect + static_cast<std::size_t>(level - kHighestLevel - 1)];
         }
 
-        settings.player_scale = profile_.player_volume * level / kHighestLevel;
+        settings.player_scale = player_volume * level / kHighestLevel;
     }
 
     // A table in the game's code gives the song's volume, or the script does.

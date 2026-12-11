@@ -55,6 +55,13 @@ struct LibultraSettings
     std::optional<ultralib::n64::AlEffect> effect = ultralib::n64::AlEffect::kNone;
     double rate = 1.0; // divides the time between the song's events
 
+    // The form, the output rate, the custom effect's parameters and the frames of the game's synthesizer. They set the
+    // effect's reverb time (LibultraProfile).
+    ultralib::n64::AlSynthForm form = ultralib::n64::AlSynthForm::kStandard;
+    int output_rate = 22050;
+    std::span<const int32_t> custom_effect;
+    std::optional<int> effect_frame_samples;
+
     // Multiplies the synthesizer's output, as a game's code that scales each finished audio buffer does.
     double output_gain = 1.0;
 };

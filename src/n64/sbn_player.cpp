@@ -115,7 +115,7 @@ SbnPlayer::SbnPlayer(const SbnPlayerConfig& config, const SbnArchive& archive, A
         LoadBank(bank.file, bank.bank, bank.bank_set);
     }
 
-    InitPlayer(players_[0], 1, 0, {0, 3, -1, -1});
+    InitPlayer(players_[0], 1, kMusicBus, kMusicEffectBuses);
     InitPlayer(players_[1], 2, 2, {2, -1, -1, -1});
 }
 
@@ -340,6 +340,22 @@ void SbnPlayer::SetProximityMix(int player, uint32_t mix)
     Player& held = players_[static_cast<std::size_t>(player)];
     held.proximity_id = static_cast<int32_t>(mix & 0xFF);
     held.proximity_volume = static_cast<uint8_t>((mix >> 24) & 0xFF);
+}
+
+void SbnPlayer::SetBusEffect(int bus, uint8_t type)
+{
+    EffectChange& change = effect_changes_[static_cast<std::size_t>(bus)];
+    change.type = type;
+    change.changed = true;
+}
+
+uint32_t SbnPlayer::EffectLinePlace(int bus, int side, int ahead) const
+{
+    const Effect& effect = buses_[static_cast<std::size_t>(bus)].effects[static_cast<std::size_t>(side)];
+    const int32_t length = std::max(effect.length, 1);
+    const int32_t place = ((effect.input + ahead) % length + length) % length;
+
+    return effect.base + static_cast<uint32_t>(place) * 2;
 }
 
 void SbnPlayer::UpdateBusVolumes(Player& player)

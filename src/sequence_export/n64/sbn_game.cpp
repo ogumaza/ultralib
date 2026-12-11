@@ -538,6 +538,13 @@ Conversion SbnGame::Convert(std::size_t index, const PerformOptions& options)
     }
 
     settings.custom_times = tables_.custom_envelope_times;
+    for (const n64::PaperMarioStartEffect& start : profile_->start_effects)
+    {
+        if (start.song == track.song && start.version == track.variation)
+        {
+            settings.start_effect = start.effect;
+        }
+    }
 
     const SbnFacts facts = [&](uint16_t bank_patch)
     {

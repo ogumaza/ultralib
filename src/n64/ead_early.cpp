@@ -269,6 +269,13 @@ void EadEarlyPlayer::SetVariation(int index, int8_t value)
     players_[static_cast<std::size_t>(index)].variation = value;
 }
 
+EffectLine EadEarlyPlayer::ReverbLine(int side) const
+{
+    const auto bytes = static_cast<uint32_t>(config_.reverb_window) * 2;
+
+    return {.address = side == 0 ? reverb_left_ : reverb_right_, .bytes = bytes};
+}
+
 int EadEarlyPlayer::UpdatesPerFrame() const
 {
     return updates_per_frame_;

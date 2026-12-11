@@ -24,6 +24,7 @@
 #include "ultralib/n64/ead_early.h"
 #include "ultralib/n64/ead_list_kind.h"
 #include "ultralib/n64/ead_reverb_item.h"
+#include "ultralib/n64/effect_line.h"
 
 namespace ultralib::n64
 {
@@ -53,6 +54,10 @@ struct EadMiddleConfig
     bool standard_microcode = false;
     uint16_t dry_gain = 0x7FFF; // the standard microcode's envelope mixer takes it for each voice's output
 };
+
+// The opcode of the loads in the lists of a session with `config`, as AudioCommand::Opcode() reads it: the standard
+// microcode's kAudioLoadBuffer, or the load of EAD's microcode.
+uint8_t EadMiddleLoadOpcode(const EadMiddleConfig& config);
 
 class EadMiddlePlayer
 {
@@ -109,6 +114,9 @@ public:
     // Appends the commands of a frame of `samples` output samples, a multiple of 16, to `list`, saving them at
     // `output`. Runs the updates of that frame.
     void RunFrame(AudioList& list, AudioMemory& memory, uint32_t output, int samples);
+
+    // The delay line of reverb `reverb` on `side` (0 the left, 1 the right).
+    EffectLine ReverbLine(int reverb, int side) const;
 
     int UpdatesPerFrame() const;
     int TempoLimit() const;

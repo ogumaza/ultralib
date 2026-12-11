@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <map>
 #include <numbers>
 #include <string>
 #include <utility>
@@ -31,6 +33,7 @@ using ultralib::sequence_export::n64::Zone;
 using ultralib::testing::AllEventsOfKind;
 using ultralib::testing::EventsOfKind;
 using ultralib::testing::PutAt;
+using ultralib::testing::ReverbOffBeforeChorus;
 using xsflib::testing::Check;
 using xsflib::testing::Near;
 
@@ -564,6 +567,33 @@ void TestLibmusSend()
     Check(!levels.empty() && levels.back().value == std::lround(127.0 * std::sqrt(dry)), "the dry level of a send");
 }
 
+// A send to a chorus goes to CC93, after one CC91 0, and each note that starts with it counts as the chorus played by
+// the synth's chorus.
+void TestLibmusChorusSend()
+{
+    const std::vector<uint8_t> song =
+        MusSong({{.data = {0x99, 0xA2, 60, 0x95, 0xFF, 48, 100, 96, 96, 0, 96, 0x96}}}, MusMaster(0, 192));
+    ultralib::sequence_export::n64::LibmusSettings settings;
+    settings.effect = n64::AlEffect::kChorus;
+
+    const ultralib::sequence_export::n64::LibmusPerformance played =
+        ultralib::sequence_export::n64::PerformLibmus(song, kMusDetunes, settings, {});
+
+    const std::vector<midi::TrackEvent> sends = AllEventsOfKind(played.performance, midi::EventKind::kChorus);
+    const std::size_t notes = AllEventsOfKind(played.performance, midi::EventKind::kNoteOn).size();
+    const std::map<std::string, uint32_t>& approximations = played.performance.approximations;
+    const std::string chorus = "the chorus on bus A as CC93, the synth's chorus";
+    Check(!sends.empty() && sends.back().value == 60, "a send to the chorus");
+    const std::vector<midi::TrackEvent> reverbs = AllEventsOfKind(played.performance, midi::EventKind::kReverb);
+    Check(!reverbs.empty() &&
+              std::ranges::all_of(reverbs, [](const midi::TrackEvent& event) { return event.value == 0; }),
+          "a chorus: CC91 0 alone");
+    Check(ReverbOffBeforeChorus(played.performance), "a chorus: CC91 0 before the first CC93");
+    Check(notes > 0 && approximations.contains(chorus) && approximations.at(chorus) == notes,
+          "each note with a send to the chorus counts");
+    Check(played.performance.reverb_times.empty(), "a chorus: no reverb time");
+}
+
 // A song of the library's early form: its lists start at offset 0 of the header, and it has no master track and no
 // table of waves.
 std::vector<uint8_t> MusEarlySong(const std::vector<MusChannel>& channels, const std::vector<uint8_t>& envelopes = {})
@@ -923,5 +953,6 @@ int main()
                                         TestLibmusSongList();
                                         TestLibmusTablesOutsideImage();
                                         TestLibmusSend();
+                                        TestLibmusChorusSend();
                                     });
 }

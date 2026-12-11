@@ -107,6 +107,10 @@ struct AlSynthConfig
     bool linear_ramps = false;
 };
 
+// The parameters of alFxNew that the effect of `config` takes: a preset of the config's form, or the custom effect's.
+// Without an effect, a section count of 0.
+const std::vector<int32_t>& AlEffectParameters(const AlSynthConfig& config);
+
 class AlSynth
 {
 public:

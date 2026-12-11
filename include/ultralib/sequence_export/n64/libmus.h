@@ -26,12 +26,14 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
 #include "ntdlib/sequence_export/frame.h"
 
+#include "ultralib/n64/al_synth.h"
 #include "ultralib/sequence_export/n64/games.h"
 #include "ultralib/sequence_export/n64/instruments.h"
 
@@ -58,6 +60,14 @@ struct LibmusSettings
     // The reverb base that the game's code gives the song's channels. A channel's effect level is then
     // base + (128 - base) * reverb / 128, where reverb is the level that the song sets.
     int reverb_base = 0;
+
+    // The effect of the game's synthesizer, for the controller of the sends and the reverb time. LibmusProfile
+    // describes them.
+    std::optional<ultralib::n64::AlEffect> effect = ultralib::n64::AlEffect::kNone;
+    ultralib::n64::AlSynthForm form = ultralib::n64::AlSynthForm::kStandard;
+    std::span<const int32_t> custom_effect;
+    bool filters_stay_clear = false;
+    std::optional<int> effect_frame_samples;
 };
 
 // A wave and an envelope that a preset plays. The envelope holds a song's seven bytes: its time unit in ticks, the

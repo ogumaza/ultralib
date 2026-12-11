@@ -713,6 +713,34 @@ void TestMiddleFadeIn()
     Check(!levels.empty() && levels.back().tick == 40, "the fade takes 100 updates");
 }
 
+// A channel sends 80 to reverb 1 (0xD4 80, 0xE5 1). With two reverbs, the piece takes the time of reverb 1. With one,
+// the engine mixes the channel dry: CC91 is 0, and the piece has no time.
+void TestMiddleReverbIndex()
+{
+    const std::vector<uint8_t> sequence = EadSequence(std::array<uint8_t, 6>{0xC1, 0x00, 0xD4, 80, 0xE5, 1},
+                                                      std::array<uint8_t, 7>{0xC1, 100, 0xC9, 0x80, 0x27, 0x30, 0xFF});
+    const std::map<int, n64::EadBank> banks = {{0, SmallEadBank()}};
+    ultralib::sequence_export::n64::EadPerformSettings settings;
+    settings.engine = n64::EadEngine::kMiddle;
+    settings.levels = ultralib::sequence_export::n64::EadLevels::kVolumesSquared;
+    settings.sequence = sequence;
+    settings.bank_set = {0};
+    settings.banks = &banks;
+    settings.reverb_times = {0.5, 1.5};
+    ultralib::sequence_export::n64::EadPerformSettings dry_settings = settings;
+    dry_settings.reverb_times = {0.5};
+
+    const ultralib::sequence_export::n64::EadPerformance two = ultralib::sequence_export::n64::PerformEad(settings, {});
+    const ultralib::sequence_export::n64::EadPerformance one =
+        ultralib::sequence_export::n64::PerformEad(dry_settings, {});
+
+    Check(EventsOfKind(two.performance, midi::EventKind::kReverb).at(0).value == 80, "the channel sends to reverb 1");
+    Check(two.performance.reverb_times.size() == 1 && two.performance.reverb_times[0].seconds == 1.5,
+          "the piece takes the time of reverb 1");
+    Check(EventsOfKind(one.performance, midi::EventKind::kReverb).at(0).value == 0, "a missing reverb sends nothing");
+    Check(one.performance.reverb_times.empty(), "no reverb, no time");
+}
+
 void TestLaterZones()
 {
     ultralib::sequence_export::n64::EadPerformSettings settings;
@@ -808,6 +836,7 @@ int main()
                                         TestLaterStopOtherChannel();
                                         TestLaterGameCall();
                                         TestMiddleFadeIn();
+                                        TestMiddleReverbIndex();
                                         TestLaterZones();
                                     });
 }

@@ -16,6 +16,7 @@
 
 #include "sequence_export_n64_testing.h"
 #include "ultralib/sequence_export/n64/games.h"
+#include "ultralib/sequence_export/n64/reverb_times.h"
 #include "ultralib/sequence_export/n64/sbn.h"
 
 namespace
@@ -25,6 +26,7 @@ namespace n64 = ultralib::n64;
 namespace midi = seqlib::midi;
 using ultralib::sequence_export::n64::Zone;
 using ultralib::testing::AllEventsOfKind;
+using ultralib::testing::ReverbOffBeforeChorus;
 using xsflib::testing::Check;
 using xsflib::testing::Near;
 
@@ -620,6 +622,93 @@ void TestSbnDrumNote()
 
 } // namespace
 
+// The effect of each bus at a note's start: 0xE3 sets the music's bus, 0xE6 the bus of an index and 0xF7 a track's bus.
+void TestSbnBusEffects()
+{
+    namespace sx = ultralib::sequence_export::n64;
+    constexpr int kRate = 32006;
+    constexpr uint8_t kSmallRoom = 1;
+    constexpr uint8_t kChorus = 3;
+    constexpr uint8_t kEcho = 5;
+    constexpr uint8_t kBigRoom = 10;
+
+    {
+        // The echo from the start, then the chorus from tick 10. The second note sends through CC93, and its part's
+        // CC91 goes to 0 first.
+        const sx::SbnPerformance played = PlayBgm(BgmTestFile(
+            {{{BgmCommands({0xE3, kEcho, 0xEB, 64, 0xBC, 100, 5, 10, 0xE3, kChorus, 0xBC, 100, 5, 10, 0x00})}}},
+            {kBgmPlayPhrase}));
+        const sx::Performance& performance = played.performance;
+        const std::vector<midi::TrackEvent> reverbs = AllEventsOfKind(performance, midi::EventKind::kReverb);
+        const std::vector<midi::TrackEvent> choruses = AllEventsOfKind(performance, midi::EventKind::kChorus);
+        Check(performance.reverb_times.size() == 1 && performance.reverb_times[0].tick == 0 &&
+                  performance.reverb_times[0].seconds == sx::SbnEffectTime(kRate, kEcho),
+              "the echo's time");
+        Check(reverbs.size() == 2 && reverbs[0].value == 64 && reverbs[1].tick == 10 && reverbs[1].value == 0,
+              "CC91 to the echo, then 0");
+        Check(choruses.size() == 1 && choruses[0].tick == 10 && choruses[0].value == 64, "CC93 to the chorus");
+        Check(performance.approximations.count("the chorus on bus A as CC93, the synth's chorus") == 1,
+              "the chorus among the approximations");
+    }
+
+    {
+        // The chorus from the start. The part has sent no CC91, and gets CC91 0 before its first CC93.
+        const sx::SbnPerformance played = PlayBgm(
+            BgmTestFile({{{BgmCommands({0xE3, kChorus, 0xEB, 64, 0xBC, 100, 5, 10, 0x00})}}}, {kBgmPlayPhrase}));
+        const sx::Performance& performance = played.performance;
+        const std::vector<midi::TrackEvent> reverbs = AllEventsOfKind(performance, midi::EventKind::kReverb);
+        const std::vector<midi::TrackEvent> choruses = AllEventsOfKind(performance, midi::EventKind::kChorus);
+        Check(reverbs.size() == 1 && reverbs[0].value == 0, "a chorus from the start: one CC91, of 0");
+        Check(choruses.size() == 1 && choruses[0].value == 64, "a chorus from the start: CC93");
+        Check(ReverbOffBeforeChorus(performance), "a chorus from the start: CC91 0 before the first CC93");
+        Check(performance.reverb_times.empty(), "a chorus from the start: no reverb time");
+    }
+
+    {
+        // The effect that the game leaves, then the echo from tick 10, as in Paper Mario's songs 0x79 and 0x83. The
+        // file gets both times, each from the tick of its effect.
+        sx::SbnSettings settings;
+        settings.start_effect = kSmallRoom;
+        const sx::SbnPerformance played =
+            PlayBgm(BgmTestFile({{{BgmCommands({0xEB, 64, 0xBC, 100, 5, 10, 0xE3, kEcho, 0xBC, 100, 5, 10, 0x00})}}},
+                                {kBgmPlayPhrase}),
+                    settings);
+        const sx::Performance& performance = played.performance;
+        Check(performance.reverb_times.size() == 2 && performance.reverb_times[0].tick == 0 &&
+                  performance.reverb_times[0].seconds == sx::SbnEffectTime(kRate, kSmallRoom) &&
+                  performance.reverb_times[1].tick == 10 &&
+                  performance.reverb_times[1].seconds == sx::SbnEffectTime(kRate, kEcho),
+              "two times in one piece");
+    }
+
+    {
+        // A song that sets no effect plays through the effect that the game leaves.
+        sx::SbnSettings settings;
+        settings.start_effect = kSmallRoom;
+        const sx::SbnPerformance played =
+            PlayBgm(BgmTestFile({{{BgmCommands({0xEB, 64, 0xBC, 100, 5, 10, 0x00})}}}, {kBgmPlayPhrase}), settings);
+        const sx::Performance& performance = played.performance;
+        Check(performance.reverb_times.size() == 1 &&
+                  performance.reverb_times[0].seconds == sx::SbnEffectTime(kRate, kSmallRoom),
+              "the start effect's time");
+    }
+
+    {
+        // The second track moves to the bus of index 1, the fourth bus, and sends more there. The file takes the time
+        // of that bus's effect, and the approximations name the other.
+        const sx::SbnPerformance played =
+            PlayBgm(BgmTestFile({{{BgmCommands({0xE3, kEcho, 0xE6, 1, kBigRoom, 0xEB, 20, 0xBC, 100, 5, 10, 0x00})},
+                                  {BgmCommands({0xF7, 1, 0xEB, 100, 0xBC, 100, 5, 10, 0x00})}}},
+                                {kBgmPlayPhrase}));
+        const sx::Performance& performance = played.performance;
+        Check(performance.reverb_times.size() == 1 &&
+                  performance.reverb_times[0].seconds == sx::SbnEffectTime(kRate, kBigRoom),
+              "the time of the bus with more sends");
+        Check(performance.approximations.count("the delay on bus A as the reverb of the reverb on bus D") == 1,
+              "the other bus among the approximations");
+    }
+}
+
 int main()
 {
     return xsflib::testing::RunTest("sequence_export_n64_sbn",
@@ -638,5 +727,6 @@ int main()
                                         TestSbnZones();
                                         TestSbnDrumZone();
                                         TestSbnDrumNote();
+                                        TestSbnBusEffects();
                                     });
 }

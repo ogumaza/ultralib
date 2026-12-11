@@ -6,17 +6,20 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "ntdlib/sequence_export/steps/reverb_times.h"
 #include "seqlib/midi/recorder.h"
 #include "xsflib/bytes.h"
 
 #include "rsp_audio.h"
 #include "sbn_shared.h"
+#include "ultralib/sequence_export/n64/reverb_times.h"
 
 namespace ultralib::sequence_export::n64
 {
@@ -26,6 +29,7 @@ namespace
 
 namespace n64 = ultralib::n64;
 namespace midi = seqlib::midi;
+namespace steps = ntdlib::sequence_export::steps;
 using sbn::DrumOf;
 using sbn::kCentrePan;
 using sbn::kCentsPerKey;
@@ -131,6 +135,7 @@ private:
         int tremolo_rate = 0;
         int tremolo_depth = 0;
         int custom_press = 0;
+        int bus = n64::SbnPlayer::kMusicBus;
         midi::TrackOutput output;
     };
 
@@ -166,6 +171,9 @@ private:
     void ResetVoice(Voice& voice);
     void SendLevels(Track& track);
     void SendAllLevels();
+    void SendEffectLevel(Track& track, uint8_t level, bool starts_note);
+    void SetBusEffect(int bus, uint8_t type);
+    void SetEffectTimes();
     void SetTicksPerBeat(int ticks_per_beat);
     void SetTempo(int64_t tempo);
     void AdvanceClock();
@@ -220,6 +228,13 @@ private:
     uint32_t tick_ = 0;
     double seconds_ = 0.0;
     uint32_t random_ = 0;
+
+    // The effects of the buses: the type in force, and each change with its tick. No value where it isn't known.
+    std::array<std::optional<uint8_t>, n64::SbnPlayer::kBuses> bus_effects_ = {};
+    std::array<std::vector<std::pair<uint32_t, uint8_t>>, n64::SbnPlayer::kBuses> effect_changes_ = {};
+
+    // The bus of each note, by the note's id.
+    std::map<uint32_t, int> note_buses_;
 };
 
 Performer::Performer(const n64::BgmFile& file, std::span<const n64::BgmDrum> per,
@@ -239,6 +254,10 @@ Performer::Performer(const n64::BgmFile& file, std::span<const n64::BgmDrum> per
     }
 
     SetTicksPerBeat(settings.ticks_per_beat);
+    if (settings.start_effect)
+    {
+        SetBusEffect(n64::SbnPlayer::kMusicBus, *settings.start_effect);
+    }
 }
 
 void Performer::SetTicksPerBeat(int ticks_per_beat)
@@ -308,6 +327,81 @@ void Performer::SendAllLevels()
             SendLevels(track);
         }
     }
+}
+
+// Sends a track's level into its bus's effect: CC93 into a chorus or a flange, and CC91 into any other effect or an
+// effect that isn't known. A part that has sent a level through the other controller gets 0 there first. A part gets
+// CC91 0 before its first CC93, because General MIDI 2 starts CC91 at 40. A note that sends to a chorus counts as an
+// approximation of the kind.
+void Performer::SendEffectLevel(Track& track, uint8_t level, bool starts_note)
+{
+    const std::optional<uint8_t> type = bus_effects_.at(static_cast<std::size_t>(track.bus));
+    const bool chorus = type && SbnEffectKind(*type) == steps::ReverbKind::kChorus;
+    const midi::EventKind kind = chorus ? midi::EventKind::kChorus : midi::EventKind::kReverb;
+    const midi::EventKind other = chorus ? midi::EventKind::kReverb : midi::EventKind::kChorus;
+    const auto sent = track.output.sent.find({track.output.part, other});
+    if ((sent != track.output.sent.end() && sent->second != 0) || NeedsReverbOff(track.output, kind))
+    {
+        recorder_.SendSetting(out_.performance, track.output, tick_, other, 0);
+    }
+
+    recorder_.SendSetting(out_.performance, track.output, tick_, kind, level);
+    if (chorus && starts_note && level != 0)
+    {
+        recorder_.Approximate(ChorusOnBus(track.bus));
+    }
+}
+
+// The commands 0xE3 and 0xE6, and the game's effect at the song's start. The engine loads the effect at its next
+// chunk, before the tick's notes sound.
+void Performer::SetBusEffect(int bus, uint8_t type)
+{
+    std::optional<uint8_t>& effect = bus_effects_.at(static_cast<std::size_t>(bus));
+    if (effect != type)
+    {
+        effect = type;
+        effect_changes_.at(static_cast<std::size_t>(bus)).emplace_back(tick_, type);
+    }
+}
+
+// Sets the reverb times of the performance from the effect of each bus that its notes send to through CC91. A chorus
+// or a flange has no time. An effect that isn't known has none either.
+void Performer::SetEffectTimes()
+{
+    std::vector<steps::ReverbEffect> effects;
+    for (std::size_t bus = 0; bus < effect_changes_.size(); bus++)
+    {
+        const auto on_bus = [this, bus](uint32_t note)
+        {
+            const auto found = note_buses_.find(note);
+            return found != note_buses_.end() && found->second == static_cast<int>(bus);
+        };
+
+        steps::ReverbEffect effect = {.sends = steps::SendsOf(out_.performance, on_bus)};
+        std::optional<steps::ReverbKind> first_kind;
+        for (const auto& [tick, type] : effect_changes_[bus])
+        {
+            const std::optional<steps::ReverbKind> kind = SbnEffectKind(type);
+            if (kind == steps::ReverbKind::kChorus)
+            {
+                continue;
+            }
+
+            first_kind = first_kind ? first_kind : kind;
+            const std::optional<double> seconds =
+                kind ? SbnEffectTime(static_cast<int>(settings_.output_rate), type) : std::nullopt;
+            if (seconds)
+            {
+                effect.times.push_back({.tick = tick, .seconds = *seconds});
+            }
+        }
+
+        effect.kind = first_kind.value_or(steps::ReverbKind::kReverb);
+        effect.name = BusEffectName(effect.kind, static_cast<int>(bus));
+        effects.push_back(std::move(effect));
+    }
+
+    steps::SetReverbTimes(out_.performance, std::span<const steps::ReverbEffect>(effects));
 }
 
 void Performer::EndCompositionLoop(const n64::BgmCompositionCommand& command)
@@ -621,13 +715,13 @@ void Performer::StartInstrumentNote(Track& track, const n64::BgmCommand& command
     SendLevels(track);
     recorder_.SendPreset(performance, track.output, tick_, static_cast<uint32_t>(midi::PresetIndex(out_.presets, key)));
     recorder_.SendSetting(performance, track.output, tick_, midi::EventKind::kPan, static_cast<uint8_t>(pan));
-    recorder_.SendSetting(performance, track.output, tick_, midi::EventKind::kReverb,
-                          static_cast<uint8_t>(track.reverb));
+    SendEffectLevel(track, static_cast<uint8_t>(track.reverb), true);
     recorder_.SendPitch(performance, track.output, tick_, static_cast<float>(track.detune) / kCentsPerKey);
     const int shifted = command.key + (track.coarse + master_shift_) / kCentsPerKey;
     voice.key = static_cast<uint8_t>(std::clamp(shifted, 0, 127));
     voice.midi_track = track.output.midi_track;
     voice.note = recorder_.NoteOn(performance, track.output, tick_, voice.key, VelocityOf(command.velocity));
+    note_buses_[voice.note] = track.bus;
     voice.sounding = true;
 }
 
@@ -700,11 +794,12 @@ void Performer::StartDrumNote(Track& track, const n64::BgmCommand& command, Voic
     recorder_.SendPreset(performance, track.output, tick_, static_cast<uint32_t>(midi::PresetIndex(out_.presets, key)));
     recorder_.SendSetting(performance, track.output, tick_, midi::EventKind::kPan,
                           static_cast<uint8_t>(std::clamp(kCentrePan + pan_shift, 0, kHighestPan)));
-    recorder_.SendSetting(performance, track.output, tick_, midi::EventKind::kReverb, drum->reverb);
+    SendEffectLevel(track, drum->reverb, true);
     recorder_.SendPitch(performance, track.output, tick_, static_cast<float>(tune) / kCentsPerKey);
     voice.key = static_cast<uint8_t>(drum_key);
     voice.midi_track = track.output.midi_track;
     voice.note = recorder_.NoteOn(performance, track.output, tick_, voice.key, VelocityOf(command.velocity));
+    note_buses_[voice.note] = track.bus;
     voice.sounding = true;
 }
 
@@ -937,9 +1032,27 @@ void Performer::RunCommand(Track& track, const n64::BgmCommand& command)
         track.reverb = command.args[0] & kLevelMask;
         if (track.started && !track.drums)
         {
-            recorder_.SendSetting(out_.performance, track.output, tick_, midi::EventKind::kReverb,
-                                  static_cast<uint8_t>(track.reverb));
+            SendEffectLevel(track, static_cast<uint8_t>(track.reverb), false);
         }
+        break;
+
+    case n64::BgmOp::kBusEffect:
+        SetBusEffect(n64::SbnPlayer::kMusicBus, command.args[0]);
+        break;
+
+    case n64::BgmOp::kMasterEffect:
+        if (command.args[0] < n64::SbnPlayer::kMusicEffectBuses.size() &&
+            n64::SbnPlayer::kMusicEffectBuses[command.args[0]] >= 0)
+        {
+            SetBusEffect(n64::SbnPlayer::kMusicEffectBuses[command.args[0]], command.args[1]);
+        }
+        break;
+
+    case n64::BgmOp::kReverbType:
+        track.bus = command.args[0] < n64::SbnPlayer::kMusicEffectBuses.size() &&
+                            n64::SbnPlayer::kMusicEffectBuses[command.args[0]] >= 0
+                        ? n64::SbnPlayer::kMusicEffectBuses[command.args[0]]
+                        : n64::SbnPlayer::kMusicBus;
         break;
 
     case n64::BgmOp::kTrackVolume:
@@ -1007,6 +1120,7 @@ void Performer::RunCommand(Track& track, const n64::BgmCommand& command)
             track.tremolo_depth = 0;
             track.fade_ticks = 0;
             track.random_pan = 0;
+            track.bus = n64::SbnPlayer::kMusicBus;
             if (track.proximity_changed)
             {
                 track.proximity_changed = false;
@@ -1202,6 +1316,7 @@ SbnPerformance Performer::Run()
     performance.seconds = seconds_;
     performance.approximations = recorder_.Approximations();
     performance.warnings = recorder_.Warnings();
+    SetEffectTimes();
 
     return std::move(out_);
 }

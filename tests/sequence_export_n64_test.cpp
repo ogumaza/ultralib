@@ -13,6 +13,7 @@
 #include <fstream>
 #include <memory>
 #include <numbers>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,6 +27,7 @@
 
 #include "sequence_export_n64_testing.h"
 #include "ultralib/n64/audio_rsp.h"
+#include "ultralib/n64/wave_race_64_pieces.h"
 #include "ultralib/sequence_export/n64/ead.h"
 #include "ultralib/sequence_export/n64/games.h"
 #include "ultralib/sequence_export/n64/image.h"
@@ -220,6 +222,99 @@ void TestProfileLabelsDiffer()
         std::ranges::sort(labels);
         Check(std::ranges::adjacent_find(labels) == labels.end(),
               std::string("no two tracks of the profile ") + game.sha1 + " share a label");
+    }
+}
+
+// Wave Race 64 (USA, Rev 1)'s EAD profile, or null after a failed check.
+const ultralib::sequence_export::n64::EadProfile* WaveRace64Profile()
+{
+    namespace n64_export = ultralib::sequence_export::n64;
+    const n64_export::GameProfile* game = n64_export::FindProfile("508dfc2d4caa42b6f6de5263d0aed5e44ac7966a");
+    const bool found = game != nullptr && game->ead != nullptr;
+    Check(found, "Wave Race 64 has an EAD profile");
+
+    return found ? game->ead : nullptr;
+}
+
+// Wave Race 64 plays each course's music, sequence c + 6, in course c's session c + 1, at 26896 samples a second with
+// the course's two reverbs. The jingles of a race play first in Sunny Beach's session 2, and the ending's music in
+// session 10, with the menus' rate and reverbs. Runs of the game to a race in an accurate emulator set session 2 and
+// started sequence 7 there for course 1.
+void TestWaveRace64CourseSessions()
+{
+    const ultralib::sequence_export::n64::EadProfile* found = WaveRace64Profile();
+    if (found == nullptr)
+    {
+        return;
+    }
+
+    const ultralib::sequence_export::n64::EadProfile& profile = *found;
+    for (std::size_t course = 0; course < 9; course++)
+    {
+        const std::size_t session = profile.sequence_sessions[0x06 + course];
+        Check(session == course + 1, "a course's music plays in the course's session");
+        Check(profile.sessions[session].output_rate == 26896.0, "a course's session runs at 26896");
+        Check(profile.sessions[session].reverbs.size() == 2, "a course's session has two reverbs");
+        Check(ultralib::n64::wave_race_64::SessionRate(static_cast<uint32_t>(session)) == 26900,
+              "a course's session asks for 26900");
+    }
+
+    Check(profile.sequence_sessions[0x02] == 0 && profile.sequence_sessions[0x03] == 0, "the menus play in session 0");
+    Check(profile.sequence_sessions[0x0F] == 2 && profile.sequence_sessions[0x1B] == 2,
+          "the jingles play in session 2");
+    Check(profile.sequence_sessions[0x19] == 1, "sequence 0x19 plays in session 1");
+    Check(profile.sequence_sessions[0x1C] == 10 && profile.sequence_sessions[0x20] == 10, "the ending plays in 10");
+    Check(profile.sessions[10].output_rate == 0.0 && profile.sessions[10].reverbs.size() == 3,
+          "session 10 has the menus' rate and reverbs");
+    Check(profile.sessions[2].reverbs[1].window == 0x40 && profile.sessions[6].reverbs[1].window == 0x0C,
+          "the courses' second reverbs follow the game's table");
+}
+
+// Wave Race 64 starts its jingles and the ending's songs on player 3, at 0.7 (0x800C15C8), and the rest of its music on
+// players 1 and 2, at 0.55 (0x800C1500 and 0x800C1588). Each function passes the volume as a single-precision float:
+// 0x3F0CCCCD or 0x3F333333.
+void TestWaveRace64PlayerVolumes()
+{
+    const ultralib::sequence_export::n64::EadProfile* profile = WaveRace64Profile();
+    if (profile == nullptr)
+    {
+        return;
+    }
+
+    const std::span<const float> volumes = profile->sequence_player_volumes;
+    Check(volumes.size() > 0x20, "every sequence has a player volume");
+    if (volumes.size() <= 0x20)
+    {
+        return;
+    }
+
+    Check(volumes[0x0F] == 0.7F && volumes[0x15] == 0.7F && volumes[0x1A] == 0.7F && volumes[0x1B] == 0.7F,
+          "the race's jingles play on player 3");
+    Check(volumes[0x1D] == 0.7F && volumes[0x20] == 0.7F, "the ending's songs on player 3 play at 0.7");
+    Check(volumes[0x07] == 0.55F && volumes[0x16] == 0.55F && volumes[0x1C] == 0.55F,
+          "the music on players 1 and 2 plays at 0.55");
+    Check(volumes[0x00] == 0.55F && profile->player_volume == 0.55F, "a sequence without a piece takes 0.55");
+}
+
+// Wave Race 64 starts its course music with variation 0 at the race start (0x800BF520). After 0x1A, it starts it again
+// with variation 1 (0x800BF67C). Each of 0x07 to 0x0E has a track for each. 0x06 doesn't test the variation and has
+// none.
+void TestWaveRace64Tracks()
+{
+    const ultralib::sequence_export::n64::EadProfile* profile = WaveRace64Profile();
+    if (profile == nullptr)
+    {
+        return;
+    }
+
+    const std::span<const ultralib::sequence_export::n64::EadTrack> tracks = profile->tracks;
+    Check(tracks.size() == 16, "the course music of 0x07 to 0x0E has two tracks each");
+    for (std::size_t i = 0; i + 1 < tracks.size(); i += 2)
+    {
+        const std::size_t sequence = 0x07 + i / 2;
+        Check(tracks[i].sequence == sequence && tracks[i].variation == 0, "the race start's track has variation 0");
+        Check(tracks[i + 1].sequence == sequence && tracks[i + 1].variation == 1,
+              "the restart's track has variation 1");
     }
 }
 
@@ -468,6 +563,9 @@ int main()
                                         TestLoudZoneThatNoNotePlays();
                                         TestTrackLabels();
                                         TestProfileLabelsDiffer();
+                                        TestWaveRace64CourseSessions();
+                                        TestWaveRace64PlayerVolumes();
+                                        TestWaveRace64Tracks();
                                         TestResamplerLowPassResponse();
                                         TestResamplerLowPassSine();
                                         TestResamplerLowPassEnds();

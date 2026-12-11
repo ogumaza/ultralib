@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <map>
 #include <vector>
 
 #include "seqlib/midi/encoder.h"
@@ -98,6 +99,33 @@ inline std::vector<midi::TrackEvent> AllEventsOfKind(const ultralib::sequence_ex
     }
 
     return events;
+}
+
+// Whether every CC93 of `performance` goes to a part whose last CC91 before it, in the order of its track, is 0. A
+// player that follows General MIDI 2 starts CC91 at 40.
+inline bool ReverbOffBeforeChorus(const ultralib::sequence_export::n64::Performance& performance)
+{
+    for (const auto& track : performance.tracks)
+    {
+        std::map<uint8_t, uint8_t> reverbs;
+        for (const midi::TrackEvent& event : track)
+        {
+            if (event.kind == midi::EventKind::kReverb)
+            {
+                reverbs[event.part] = event.value;
+            }
+            else if (event.kind == midi::EventKind::kChorus)
+            {
+                const auto reverb = reverbs.find(event.part);
+                if (reverb == reverbs.end() || reverb->second != 0)
+                {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
 }
 
 } // namespace ultralib::testing

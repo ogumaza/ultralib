@@ -24,6 +24,7 @@
 #include "xsflib/binary.h"
 
 #include "rsp_audio.h"
+#include "ultralib/sequence_export/n64/reverb_times.h"
 
 namespace ultralib::sequence_export::n64
 {
@@ -266,7 +267,13 @@ class Performer
 public:
     Performer(const LibultraSong& song, const n64::BankFile& file, const n64::Bank& bank,
               const LibultraSettings& settings, const PerformOptions& options)
-        : song_(song), file_(file), bank_(bank), settings_(settings), options_(options)
+        : song_(song),
+          file_(file),
+          bank_(bank),
+          settings_(settings),
+          options_(options),
+          effect_(AlEffectSettingsOf(settings)),
+          chorus_(AlEffectIsChorus(effect_))
     {
     }
 
@@ -277,6 +284,10 @@ private:
     double SecondsAt(uint32_t tick) const;
     uint32_t TickAt(double seconds) const;
     void SendSetting(int channel, uint32_t tick, midi::EventKind kind, uint8_t value);
+
+    // Sends a channel's level to the effect (AlSendKind), after CC91 0 where NeedsReverbOff says so.
+    void SendEffect(int channel, uint32_t tick, uint8_t value);
+
     void SetInstrument(int channel, int32_t instrument, uint32_t tick);
     void HandleEvent(int track, const n64::MidiEvent& event, uint32_t tick);
     void HandleChannelMessage(const n64::MidiEvent& event, uint32_t tick);
@@ -300,6 +311,10 @@ private:
     const n64::Bank& bank_;
     const LibultraSettings& settings_;
     const PerformOptions& options_;
+
+    // The effect of the game's synthesizer, and whether it is a chorus or a flange.
+    AlEffectSettings effect_;
+    bool chorus_ = false;
 
     LibultraPerformance out_;
     midi::Recorder recorder_;
@@ -401,6 +416,17 @@ void Performer::SendSetting(int channel, uint32_t tick, midi::EventKind kind, ui
     }
 
     recorder_.SendSetting(out_.performance, outputs_[static_cast<std::size_t>(channel)], tick, kind, value);
+}
+
+void Performer::SendEffect(int channel, uint32_t tick, uint8_t value)
+{
+    const midi::EventKind kind = AlSendKind(effect_);
+    if (NeedsReverbOff(outputs_[static_cast<std::size_t>(channel)], kind))
+    {
+        SendSetting(channel, tick, midi::EventKind::kReverb, 0);
+    }
+
+    SendSetting(channel, tick, kind, value);
 }
 
 void Performer::SetInstrument(int channel, int32_t instrument, uint32_t tick)
@@ -558,17 +584,23 @@ void Performer::HandleNoteOn(int channel, int key, int velocity, uint32_t durati
         StartSweep(channel, key, tick);
     }
 
-    // CC91 goes out before a part's first note, at the channel's effect send: 0 until the sequence sets one, and 0
-    // where the game has no effect bus. A later note sends nothing more unless the send has changed. A synth that
-    // follows General MIDI 2 gives a channel without CC91 a send of 40.
+    // The send (AlSendKind) goes out before a part's first note, at the channel's effect send: 0 until the sequence
+    // sets one, and 0 where the game has no effect bus. A later note sends nothing more unless the send has changed. A
+    // synth that follows General MIDI 2 gives a channel without CC91 a send of 40. A send through CC93 therefore
+    // follows CC91 0.
     midi::TrackOutput& output = outputs_[index];
     const int send = settings_.effect == n64::AlEffect::kNone ? 0 : effects_[index];
-    SendSetting(channel, tick, midi::EventKind::kReverb, static_cast<uint8_t>(send));
+    SendEffect(channel, tick, static_cast<uint8_t>(send));
 
     // A program goes out with its channel's first note. A program that plays no note then stays out of the SoundFont.
     recorder_.SendPreset(out_.performance, output, tick, midi::PresetIndex(out_.instruments, instruments_[index]));
     const uint32_t note =
         recorder_.NoteOn(out_.performance, output, tick, static_cast<uint8_t>(key), static_cast<uint8_t>(velocity));
+    if (send > 0 && chorus_)
+    {
+        recorder_.Approximate(ChorusOnBus(0));
+    }
+
     const int32_t envelope = file_.sounds[static_cast<std::size_t>(sound)].envelope;
     const bool ends_at_once =
         envelope == n64::kNoObject || file_.envelopes[static_cast<std::size_t>(envelope)].release_time == 0;
@@ -712,7 +744,7 @@ void Performer::HandleChannelMessage(const n64::MidiEvent& event, uint32_t tick)
             SendExpression(channel, tick);
             if (settings_.effect != n64::AlEffect::kNone)
             {
-                SendSetting(channel, tick, midi::EventKind::kReverb, event.data2);
+                SendEffect(channel, tick, event.data2);
             }
             break;
 
@@ -951,6 +983,7 @@ void Performer::Finish(uint32_t tick)
 
     performance.approximations = recorder_.Approximations();
     performance.warnings = recorder_.Warnings();
+    SetAlEffectTime(performance, effect_);
 }
 
 void Performer::HandleEvent(int track, const n64::MidiEvent& event, uint32_t tick)

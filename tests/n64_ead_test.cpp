@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-// Tests of the readers of Nintendo EAD's sound data for the Nintendo 64 (ultralib/n64/ead_bank.h and ead_script.h).
-// Each test builds its bytes by hand in the layouts that those headers describe, and the expected values were worked
-// out by hand from the same layouts.
+// Tests of the readers of Nintendo EAD's sound data for the Nintendo 64 (ultralib/n64/ead_bank.h and ead_script.h), and
+// of the tables of the games' pieces of music (ultralib/n64/sequence_pieces.h). Each test of a reader builds its bytes
+// by hand in the layouts that those headers describe, and the expected values were worked out by hand from the same
+// layouts.
 
 #include <algorithm>
 #include <cstddef>
@@ -22,6 +23,7 @@
 #include "ultralib/n64/ead_middle.h"
 #include "ultralib/n64/ead_script.h"
 #include "ultralib/n64/seq_file.h"
+#include "ultralib/n64/sequence_pieces.h"
 
 using xsflib::testing::ErrorOf;
 
@@ -564,6 +566,28 @@ void TestLaterCommands()
                       .empty());
 }
 
+// The table of pieces takes each sequence's value from its first piece, and gives a sequence without one the missing
+// value.
+void TestFirstOfEachSequence()
+{
+    struct Piece
+    {
+        uint32_t sequence;
+        int value;
+    };
+
+    constexpr Piece kPieces[] = {{2, 7}, {0, 5}, {2, 9}, {3, 1}, {0, 4}};
+
+    constexpr auto kValues = n64::FirstOfEachSequence<5, int>(
+        kPieces, [](const Piece& piece) { return piece.sequence; }, [](const Piece& piece) { return piece.value; }, -1);
+
+    XSFLIB_CHECK(kValues[0] == 5);
+    XSFLIB_CHECK(kValues[1] == -1);
+    XSFLIB_CHECK(kValues[2] == 7);
+    XSFLIB_CHECK(kValues[3] == 1);
+    XSFLIB_CHECK(kValues[4] == -1);
+}
+
 } // namespace
 
 int main()
@@ -580,5 +604,6 @@ int main()
                                         TestEarlyCommands();
                                         TestLaterCommands();
                                         TestMiddleStandardForm();
+                                        TestFirstOfEachSequence();
                                     });
 }

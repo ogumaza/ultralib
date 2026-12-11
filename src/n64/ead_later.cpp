@@ -936,6 +936,14 @@ void EadLaterPlayer::SetRandom(uint32_t value)
     random_set_ = true;
 }
 
+EffectLine EadLaterPlayer::ReverbLine(int reverb, int side) const
+{
+    const Reverb& line = reverbs_.at(static_cast<std::size_t>(reverb));
+    const auto bytes = static_cast<uint32_t>(line.buffer_samples) * 2;
+
+    return {.address = side == 0 ? line.left : line.right, .bytes = bytes};
+}
+
 int EadLaterPlayer::UpdatesPerFrame() const
 {
     return updates_per_frame_;

@@ -44,6 +44,11 @@ constexpr int kPoolCount = 1 + EadMiddlePlayer::kPlayers + EadMiddlePlayer::kCha
 
 } // namespace
 
+uint8_t EadMiddleLoadOpcode(const EadMiddleConfig& config)
+{
+    return config.standard_microcode ? kAudioLoadBuffer : ead_lists::kLoadOpcode;
+}
+
 EadMiddlePlayer::EadMiddlePlayer(const EadMiddleConfig& config, const EadEarlyFiles& files, AudioMemory& memory)
     : config_(config), files_(&files)
 {
@@ -688,6 +693,14 @@ void EadMiddlePlayer::MarkBankLoaded(int bank)
     {
         bank_loaded_[static_cast<std::size_t>(bank)] = 1;
     }
+}
+
+EffectLine EadMiddlePlayer::ReverbLine(int reverb, int side) const
+{
+    const Reverb& line = reverbs_.at(static_cast<std::size_t>(reverb));
+    const auto bytes = static_cast<uint32_t>(line.buffer_samples) * 2;
+
+    return {.address = side == 0 ? line.left : line.right, .bytes = bytes};
 }
 
 int EadMiddlePlayer::UpdatesPerFrame() const

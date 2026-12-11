@@ -163,6 +163,12 @@ const std::vector<int32_t>& EffectParameters(AlEffect effect, const std::vector<
 
 } // namespace
 
+const std::vector<int32_t>& AlEffectParameters(const AlSynthConfig& config)
+{
+    return config.form == AlSynthForm::kCompact ? CompactEffectParameters(config.effect, config.custom_effect)
+                                                : EffectParameters(config.effect, config.custom_effect);
+}
+
 AlSynth::AlSynth(const AlSynthConfig& config, AudioMemory& memory)
     : form_(config.form),
       round_toward_zero_(config.round_toward_zero),
@@ -195,9 +201,7 @@ void AlSynth::InitFx(const AlSynthConfig& config, AudioMemory& memory)
         return;
     }
 
-    const std::vector<int32_t>& parameters = form_ == AlSynthForm::kCompact
-                                                 ? CompactEffectParameters(config.effect, config.custom_effect)
-                                                 : EffectParameters(config.effect, config.custom_effect);
+    const std::vector<int32_t>& parameters = AlEffectParameters(config);
     std::size_t at = 0;
     const auto next = [&]
     {

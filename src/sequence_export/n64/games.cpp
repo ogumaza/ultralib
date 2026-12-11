@@ -4,12 +4,17 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "xsflib/text.h"
+
+#include "ultralib/n64/super_mario_64_pieces.h"
+#include "ultralib/n64/wave_race_64_pieces.h"
 
 namespace ultralib::sequence_export::n64
 {
@@ -17,6 +22,7 @@ namespace
 {
 
 using ultralib::n64::AlEffect;
+using ultralib::n64::AlSynthForm;
 using ultralib::n64::UbiListItem;
 
 // The table of the game's code that gives each song a volume. A run of the game's code holds it at 0x80024358. The
@@ -31,6 +37,19 @@ constexpr std::array<uint16_t, 64> kGoldenEyeVolumes = {
 
 // The sequences that hold only the games' sound effects.
 constexpr std::array<std::size_t, 1> kFirstSequenceIsEffects = {0};
+
+// A session for each of `reverbs`, with that reverb alone.
+template <std::size_t N>
+constexpr std::array<EadSession, N> SessionForEachReverb(const std::array<ultralib::n64::EadMiddleReverb, N>& reverbs)
+{
+    std::array<EadSession, N> sessions{};
+    for (std::size_t i = 0; i < N; i++)
+    {
+        sessions[i].reverbs = std::span(reverbs).subspan(i, 1);
+    }
+
+    return sessions;
+}
 
 // The level scripts ask for the title screen's and the water levels' sequences with bit 7 set in two places: 0x269FF8
 // and 0x46C2CC in the image. The game's call passes that bit to the sequences' variation commands. The table of each
@@ -56,6 +75,23 @@ constexpr std::array kSuperMario64Tracks = {
     EadTrack{.sequence = 0x1A, .song_volume = 85},
 };
 
+// Super Mario 64's audio set-ups, from the table at 0x803332A0 (image offset 0xEE2A0): the reverb's window, in units of
+// 64 samples, and its gain. Each sequence plays in the set-up of its first piece.
+constexpr std::array<ultralib::n64::EadMiddleReverb, 8> kSuperMario64Reverbs = {{
+    {.window = 48, .gain = 0x2FFF},
+    {.window = 40, .gain = 0x47FF},
+    {.window = 64, .gain = 0x2FFF},
+    {.window = 56, .gain = 0x3FFF},
+    {.window = 48, .gain = 0x4FFF},
+    {.window = 48, .gain = 0x2FFF},
+    {.window = 40, .gain = 0x47FF},
+    {.window = 32, .gain = 0x37FF},
+}};
+
+constexpr auto kSuperMario64Sessions = SessionForEachReverb(kSuperMario64Reverbs);
+
+constexpr auto kSuperMario64Setups = ultralib::n64::super_mario_64::FirstSetups();
+
 // Super Mario 64 (USA). The game's code plays a sequence at the volume that its table of 34 bytes at 0xEE188 gives.
 // Each script sets the same volume again, except the script of sequence 0x1A (see the tracks). The game's call gives a
 // sequence a variation of 0 unless it asks for another.
@@ -67,7 +103,22 @@ constexpr EadProfile kSuperMario64 = {.engine = ultralib::n64::EadEngine::kEarly
                                       .song_volumes_count = 34,
                                       .effect_sequences = kFirstSequenceIsEffects,
                                       .variation = 0,
-                                      .tracks = kSuperMario64Tracks};
+                                      .tracks = kSuperMario64Tracks,
+                                      .sessions = kSuperMario64Sessions,
+                                      .sequence_sessions = kSuperMario64Setups};
+
+// Mario Kart 64's reverbs, from the table at 0x800EA4D0 (image offset 0xEB0D0). The game's sessions at 0x800EA4D8 take
+// the first, except session 5. The function at 0x800CA008 picks session 5 for Mario Raceway and Luigi Raceway, courses
+// 0 and 8, and session 4 for the other courses. Sequence 3 plays first on Luigi Raceway, the first course of the first
+// cup, and gets the second reverb. The game's table of each course's music is at 0x802B9204.
+constexpr std::array<ultralib::n64::EadMiddleReverb, 2> kMarioKart64Reverbs = {{
+    {.window = 0x28, .gain = 0x4FFF},
+    {.window = 0x14, .gain = 0x5FFF},
+}};
+
+constexpr auto kMarioKart64Sessions = SessionForEachReverb(kMarioKart64Reverbs);
+
+constexpr std::array<uint8_t, 4> kMarioKart64SequenceSessions = {0, 0, 0, 1};
 
 // Mario Kart 64 (USA). The game asks for 26800 samples a second, and the video interface's divider gives 26807.
 constexpr EadProfile kMarioKart64 = {.engine = ultralib::n64::EadEngine::kMiddle,
@@ -75,16 +126,108 @@ constexpr EadProfile kMarioKart64 = {.engine = ultralib::n64::EadEngine::kMiddle
                                      .wave_rate = 32000.0,
                                      .updates_per_frame = 3,
                                      .levels = EadLevels::kVolumesSquared,
-                                     .effect_sequences = kFirstSequenceIsEffects};
+                                     .effect_sequences = kFirstSequenceIsEffects,
+                                     .sessions = kMarioKart64Sessions,
+                                     .sequence_sessions = kMarioKart64SequenceSessions};
 
-// Wave Race 64 (USA, Rev 1). The function at 0x800C1504 that starts its music sets the player's scale to 0.55.
+// Wave Race 64's reverbs, from the table at 0x800EC830 (image offset 0xA7030). The game's sessions at 0x800EC884 take
+// them: sessions 0 and 10, at 32000 samples a second, the first three. Sessions 1 to 9, at 26900, two each from the
+// fourth on. The video interface's divider gives 26896.
+constexpr std::array<ultralib::n64::EadMiddleReverb, 21> kWaveRace64Reverbs = {{
+    {.window = 0x08, .gain = 0x3FFF},
+    {.downsample = 4, .window = 0x18, .gain = 0x2FFF},
+    {.window = 0x20, .gain = 0x4FFF},
+    {.window = 0x08, .gain = 0x3FFF},
+    {.window = 0x40, .gain = 0x2FFF},
+    {.window = 0x08, .gain = 0x3FFF},
+    {.window = 0x40, .gain = 0x2FFF},
+    {.window = 0x08, .gain = 0x3FFF},
+    {.window = 0x50, .gain = 0x2FFF},
+    {.window = 0x08, .gain = 0x3FFF},
+    {.downsample = 4, .window = 0x10, .gain = 0x3FFF},
+    {.window = 0x10, .gain = 0x4FFF},
+    {.downsample = 4, .window = 0x18, .gain = 0x4FFF},
+    {.window = 0x08, .gain = 0x3FFF},
+    {.downsample = 4, .window = 0x0C, .gain = 0x1FFF},
+    {.window = 0x08, .gain = 0x3FFF},
+    {.window = 0x20, .gain = 0x4FFF},
+    {.window = 0x08, .gain = 0x3FFF},
+    {.window = 0x30, .gain = 0x3FFF},
+    {.window = 0x10, .gain = 0x3FFF},
+    {.downsample = 4, .window = 0x18, .gain = 0x2FFF},
+}};
+
+// A course's session at 26900 samples a second, with the two reverbs from `first` on.
+constexpr EadSession WaveRace64Course(std::size_t first)
+{
+    return {.reverbs = std::span(kWaveRace64Reverbs).subspan(first, 2), .output_rate = 26896.0};
+}
+
+// Sessions 0 to 10 (ultralib/n64/wave_race_64_pieces.h). The menus play in session 0. The game sets it before its first
+// music (0x800C2304). Course c plays in session c + 1, and the ending in session 10, with session 0's reverbs.
+constexpr std::array<EadSession, 11> kWaveRace64Sessions = {{
+    {.reverbs = std::span(kWaveRace64Reverbs).subspan(0, 3)},
+    WaveRace64Course(3),
+    WaveRace64Course(5),
+    WaveRace64Course(7),
+    WaveRace64Course(9),
+    WaveRace64Course(11),
+    WaveRace64Course(13),
+    WaveRace64Course(15),
+    WaveRace64Course(17),
+    WaveRace64Course(19),
+    {.reverbs = std::span(kWaveRace64Reverbs).subspan(0, 3)},
+}};
+
+constexpr auto kWaveRace64SequenceSessions = ultralib::n64::wave_race_64::FirstSessions();
+constexpr auto kWaveRace64PlayerVolumes = ultralib::n64::wave_race_64::FirstPlayerVolumes();
+
+// Whether Wave Race 64 starts the sequence of `piece` in more than one way: the course music, with the race start's
+// variation and with the restart's.
+constexpr bool WaveRace64PieceIsTrack(const ultralib::n64::wave_race_64::Piece& piece)
+{
+    const auto same_sequence = [&piece](const ultralib::n64::wave_race_64::Piece& other)
+    {
+        return other.sequence == piece.sequence;
+    };
+
+    return std::ranges::count_if(ultralib::n64::wave_race_64::kPieces, same_sequence) > 1;
+}
+
+// A track for each piece of a sequence that the game starts in more than one way, with the piece's variation.
+constexpr auto kWaveRace64Tracks = []()
+{
+    constexpr auto kCount =
+        static_cast<std::size_t>(std::ranges::count_if(ultralib::n64::wave_race_64::kPieces, WaveRace64PieceIsTrack));
+    std::array<EadTrack, kCount> tracks = {};
+    std::size_t next = 0;
+    for (const ultralib::n64::wave_race_64::Piece& piece : ultralib::n64::wave_race_64::kPieces)
+    {
+        if (WaveRace64PieceIsTrack(piece))
+        {
+            tracks[next] = {.sequence = piece.sequence, .variation = piece.variation};
+            next++;
+        }
+    }
+
+    return tracks;
+}();
+
+// Wave Race 64 (USA, Rev 1). The functions that start a sequence set the player's scale: 0.55 on players 1 and 2, 0.7
+// on player 3 (n64/wave_race_64_pieces.h). A sequence that no piece names takes player 1's scale. The course music has
+// a track for the race start's variation and one for the restart's.
 constexpr EadProfile kWaveRace64 = {.engine = ultralib::n64::EadEngine::kMiddle,
                                     .output_rate = 32006.0,
                                     .wave_rate = 32000.0,
                                     .updates_per_frame = 4,
                                     .levels = EadLevels::kEnvelopeSquared,
-                                    .player_volume = 0.55,
-                                    .effect_sequences = kFirstSequenceIsEffects};
+                                    .standard_microcode = true,
+                                    .player_volume = ultralib::n64::wave_race_64::kPlayer1Volume,
+                                    .sequence_player_volumes = kWaveRace64PlayerVolumes,
+                                    .effect_sequences = kFirstSequenceIsEffects,
+                                    .tracks = kWaveRace64Tracks,
+                                    .sessions = kWaveRace64Sessions,
+                                    .sequence_sessions = kWaveRace64SequenceSessions};
 
 // Sound effects, the nature sounds that the game's code runs through ports, and a list of effects for cutscenes.
 constexpr std::array<std::size_t, 3> kOcarinaOfTimeEffects = {0x00, 0x01, 0x6D};
@@ -225,13 +368,32 @@ constexpr std::array kMajorasMaskTracks = {
     EadTrack{.sequence = 0x5F, .ports = EadPorts(7, 0x5E)},
 };
 
+// Ocarina of Time's session 0, read in a run of the game's code from boot (the later engine's check). The first reverb
+// is the same in every session.
+constexpr std::array<ultralib::n64::EadLaterReverb, 2> kOcarinaOfTimeReverbs = {{
+    {.window = 48, .decay = 0x3000, .send_gain = 0x3000},
+    {.window = 32, .decay = 0x0800},
+}};
+
+constexpr std::array<EadSession, 1> kOcarinaOfTimeSessions = {{{.later_reverbs = kOcarinaOfTimeReverbs}}};
+
 constexpr EadProfile kOcarinaOfTime = {.engine = ultralib::n64::EadEngine::kLater,
                                        .output_rate = 32006.0,
                                        .wave_rate = 32006.0,
                                        .updates_per_frame = 3,
                                        .levels = EadLevels::kVolumesSquared,
                                        .effect_sequences = kOcarinaOfTimeEffects,
-                                       .tracks = kOcarinaOfTimeTracks};
+                                       .tracks = kOcarinaOfTimeTracks,
+                                       .sessions = kOcarinaOfTimeSessions};
+
+// Majora's Mask's session 0, read in a run of the game's code from boot (the later engine's check). The first reverb is
+// the same in every session.
+constexpr std::array<ultralib::n64::EadLaterReverb, 2> kMajorasMaskReverbs = {{
+    {.window = 48, .decay = 0x3000, .send_gain = 0x3000},
+    {.window = 80, .decay = 0x1800, .low_pass_left = 11, .low_pass_right = 11},
+}};
+
+constexpr std::array<EadSession, 1> kMajorasMaskSessions = {{{.later_reverbs = kMajorasMaskReverbs}}};
 
 constexpr EadProfile kMajorasMask = {.engine = ultralib::n64::EadEngine::kLaterMajora,
                                      .output_rate = 32006.0,
@@ -239,7 +401,8 @@ constexpr EadProfile kMajorasMask = {.engine = ultralib::n64::EadEngine::kLaterM
                                      .updates_per_frame = 3,
                                      .levels = EadLevels::kVolumesSquared,
                                      .effect_sequences = kMajorasMaskEffects,
-                                     .tracks = kMajorasMaskTracks};
+                                     .tracks = kMajorasMaskTracks,
+                                     .sessions = kMajorasMaskSessions};
 
 constexpr std::array<std::size_t, 40> kStadium2Effects = {
     0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D,
@@ -263,6 +426,21 @@ constexpr std::array kStadium2Tracks = {
     EadTrack{.sequence = 0x73, .tempo_change = 20},
 };
 
+// Pokémon Stadium 2's session 1, the session after boot, read in a run of the game's code (the later engine's check).
+// The first reverb is the same in sessions 0 to 3.
+constexpr std::array<ultralib::n64::EadLaterReverb, 2> kStadium2Reverbs = {{
+    {.window = 48, .decay = 0x3000, .send_gain = 0x3000},
+    {.window = 48,
+     .decay = 0x6000,
+     .leak_right_to_left = 0x1000,
+     .leak_left_to_right = 0x1000,
+     .send_gain = 0x3000,
+     .low_pass_left = 10,
+     .low_pass_right = 10},
+}};
+
+constexpr std::array<EadSession, 1> kStadium2Sessions = {{{.later_reverbs = kStadium2Reverbs}}};
+
 // The game's table at 0x878C0 gives each sequence's banks. Its code gives each sequence from 0x28 on a level out of
 // 127, from the table at 0x80090138. A value above 127 there names an entry of the table at 0x800917F8. The player's
 // scale is 0.81 of that level.
@@ -280,7 +458,8 @@ constexpr EadProfile kStadium2 = {.engine = ultralib::n64::EadEngine::kLaterMajo
                                   .first_player_level = 0x28,
                                   .player_level_count = 0x61,
                                   .effect_sequences = kStadium2Effects,
-                                  .tracks = kStadium2Tracks};
+                                  .tracks = kStadium2Tracks,
+                                  .sessions = kStadium2Sessions};
 
 constexpr std::array kPuzzleLeagueBanks = {
     LibmusBankPlace{.first_song = 0, .pointers = 0x17C2A80, .samples = 0x17CA780},
@@ -288,8 +467,12 @@ constexpr std::array kPuzzleLeagueBanks = {
 };
 
 // The game's music setting starts at 0.55 of the player's full volume. Its code gives each song its byte of the table.
+// Its synthesizer at 0x8021AA30 has the big room on the auxiliary bus, and the effect's filters keep a gain and taps of
+// zero.
 constexpr LibmusProfile kPuzzleLeague = {
     .output_rate = 22047,
+    .effect = AlEffect::kBigRoom,
+    .filters_stay_clear = true,
     .songs = 0xB5F30,
     .song_count = 72,
     .song_volumes = 0xB4BB0,
@@ -309,9 +492,12 @@ constexpr std::array<uint8_t, 76> kStadiumVolumes = {
 // The game's code keeps the songs and their bank compressed in a directory. Each song is a file of the library's early
 // form, and the library's early player plays it. That player holds a voice's volume at 0x7FFF after the master volume
 // (0x8003B18C to 0x8003B1D8), and its envelopes count ticks whatever their speed (0x8003B630). The game gives the songs
-// a master volume of 0x6FFF. Its synthesizer runs at 32006 Hz with the SDK's big room on the auxiliary bus.
+// a master volume of 0x6FFF. Its synthesizer at 0x800FCB98, the word at 0x800786C4, is the compact form, with the big
+// room on the auxiliary bus. It takes a rate of 32000 Hz, and the audio interface runs at 32006 Hz.
 constexpr LibmusProfile kStadium = {
     .output_rate = 32006,
+    .effect = AlEffect::kBigRoom,
+    .form = AlSynthForm::kCompact,
     .early_form = true,
     .early_player = true,
     .directory = 0x15B5020,
@@ -333,10 +519,13 @@ constexpr std::array kMarioTennisTempos = {
 };
 
 // The game's code loads its sound code from file 0x13 to 0x802EC000. The function at 0x802ECC60 starts a song and gives
-// its channels a volume of 0x32, the word at 0x802F4AB0. The master volume stays at 0x7FFF. The synthesizer runs at
-// 32006 Hz.
+// its channels a volume of 0x32, the word at 0x802F4AB0. The master volume stays at 0x7FFF. The synthesizer at
+// 0x802F62CC, the word at 0x802F5104, is the compact form and runs at 32006 Hz. It starts with the big room on the
+// auxiliary bus, and the function at 0x802EEBA4 changes it to the small room before the music starts.
 constexpr LibmusProfile kMarioTennis = {
     .output_rate = 32006,
+    .effect = AlEffect::kSmallRoom,
+    .form = AlSynthForm::kCompact,
     .song_volume = 0x32,
     .banks = kMarioTennisBanks,
     .files = {.directory = 0x116C0, .table_file = 0x13, .table = 0x8ABC, .table_count = 66, .file_address = 0x802EC000},
@@ -393,18 +582,22 @@ constexpr SbnProfile kPaperMario = {.output_rate = 32006,
                                     .custom_times = 0x53958,
                                     .default_envelope = 0x5394C,
                                     .tune_scaling = 0x53B30,
-                                    .changes = kPaperMarioChanges};
+                                    .changes = kPaperMarioChanges,
+                                    .start_effects = ultralib::n64::kPaperMarioStartEffects};
 
 // Hi Pai Paradise (Aleck64). The game's code runs from 0x80025C00, from 0x1000 in the image. The function at
 // 0x8002E870 reads a song's file from the cartridge through the table of files at 0x80091CA0, from 0x140000 in the
 // image. The halfwords at 0x800918A0 give the files of songs 1 to 13. At boot, the code at 0x8002E334 reads the table
 // of waves from file 0x3D4 and gives it the samples of file 0x3D3. The function at 0x8002E870 gives each song a volume
 // of 0xAC, from the setting at 0x800918E8 and the table at 0x800918E0. The other value of the setting gives 0xDC. The
-// game asks the library for 22050 Hz.
+// game asks the library for 22050 Hz. Its synthesizer at 0x800FDEF4 is the compact form, with the big room on the
+// auxiliary bus.
 constexpr std::array kHiPaiParadiseBanks = {LibmusBankPlace{.pointers = 0xCC4660, .samples = 0xB12F60}};
 
 constexpr LibmusProfile kHiPaiParadise = {
     .output_rate = 22047,
+    .effect = AlEffect::kBigRoom,
+    .form = AlSynthForm::kCompact,
     .song_count = 13,
     .cartridge_files = {.table = 0x6D0A0, .base = 0x140000, .song_files = 0x6CCA0, .first_song = 1},
     .song_volume = 0xAC,
@@ -415,11 +608,12 @@ constexpr LibmusProfile kHiPaiParadise = {
 // reads a song from the cartridge through the tables of starts at 0x8010EB90 and of ends at 0x8010EBDC. It gives the
 // song the volume in the halfword at 0x8009F0F6. The game sets that halfword to 0x78. At boot, the code at 0x800390E4
 // reads the table of waves from 0x213F40 in the image and gives it the samples at 0x217C90. The game asks the library
-// for 32000 Hz.
+// for 32000 Hz. Its synthesizer at 0x801616E8 has the big room on the auxiliary bus.
 constexpr std::array kTowerAndShaftBanks = {LibmusBankPlace{.pointers = 0x213F40, .samples = 0x217C90}};
 
 constexpr LibmusProfile kTowerAndShaft = {
     .output_rate = 32006,
+    .effect = AlEffect::kBigRoom,
     .songs = 0xE9F90,
     .song_count = 19,
     .song_ends = 0xE9FDC,
@@ -491,8 +685,10 @@ constexpr std::array kGexBanks = {
     LibmusBankPlace{.first_song = 23, .pointers = 0x4973A0, .samples = 0x4958F0},
 };
 
+// Its synthesizer at 0x800CF7B8 has the big room on the auxiliary bus.
 constexpr LibmusProfile kGex = {
     .output_rate = 22047,
+    .effect = AlEffect::kBigRoom,
     .early_form = true,
     .clipped_envelopes = true,
     .loop_on_later_passes = true,
@@ -539,11 +735,14 @@ constexpr std::array kToyStory2Songs = {
 };
 
 // The game's code gives the library the table of waves in tunes\ts2.ptr and the samples at 0x786D40 in the image, in
-// the call at 0x80019344.
+// the call at 0x80019344. Its synthesizer at 0x801E3408 has the big room on the auxiliary bus. Each song but one holds
+// the library's command for a change of the effect, with the value 2. A run of the game's code with a song playing
+// still has the big room.
 constexpr std::array kToyStory2Banks = {LibmusBankPlace{.pointers = 0xDDCF8, .samples = 0x786D40}};
 
 constexpr LibmusProfile kToyStory2 = {
     .output_rate = 22047,
+    .effect = AlEffect::kBigRoom,
     .master_volume = 0x2C6D,
     .banks = kToyStory2Banks,
     .song_list = kToyStory2Songs,
@@ -711,6 +910,45 @@ constexpr std::array kGoinQuackersLists = {
     GoinQuackersList(0x00420025, 0x7F, 117, 5),
 };
 
+// GoldenEye 007's effect, as a run of the game's code gives it to the synthesizer at 0x8005E750.
+constexpr std::array<int32_t, 50> kGoldenEyeEffect = {
+    6,    6400, 0,    160,   9830,   -9830, 0, 0,     0,     0,    160,   320,    9830,   -9830, 11140, 0,    0,
+    9472, 800,  2560, 16384, -16384, 4587,  0, 0,     12288, 3200, 5600,  16384,  -16384, 4587,  0,     0,    13568,
+    3360, 4800, 8192, -8192, 0,      0,     0, 16384, 0,     5920, 13000, -13000, 0,      380,   10,    17664};
+
+// Pokémon Snap's effect, from 0x42B50 in the image. A run of the game's code gives it to the synthesizer at 0x80096840.
+constexpr std::array<int32_t, 66> kPokemonSnapEffect = {
+    8,     10400, 0,     256,    9830,   -9830, 0, 0,     0,    0,     256,  384,   9830,  -9830, 11140, 0, 0,
+    20480, 1312,  4096,  16384,  -16384, 4587,  0, 0,     0,    1440,  3296, 8192,  -8192, 0,     0,     0, 0,
+    5184,  9024,  16384, -16384, 4587,   0,     0, 24576, 5312, 7616,  8192, -8192, 0,     0,     0,     0, 7616,
+    8576,  8192,  -8192, 0,      0,      0,     0, 0,     9568, 18000, 0,    0,     0,     0,     28672};
+
+// South Park's effect, from 0xB2594 in the image. A run of the game's code gives it to the synthesizer at 0x800E76FC.
+constexpr std::array<int32_t, 50> kSouthParkEffect = {
+    6,    4800, 160,   944,    9830,   -9830, 2815, 0, 0,  16383, 416,   768,   13107,  -13107, 0, 0,    0,
+    0,    784,  912,   19660,  -19660, 0,     0,    0, 0,  1664,  2864,  13107, -13107, 2719,   0, 0,    16383,
+    1984, 2496, 14107, -14107, 0,      0,     0,    0, 64, 4592,  19384, 0,     20479,  0,      0, 21759};
+
+// Super Robot Spirits' effect, from 0x80034034 (0x34C34 in the image). A run of the game's code gives it to the
+// synthesizer at 0x800D4880.
+constexpr std::array<int32_t, 90> kSuperRobotSpiritsEffect = {
+    11,    16000, 288,  1152, 9830, -9830, 0,      0,      0,     0,    1440, 2496, 9830, -9830, 0,
+    0,     0,     0,    3648, 6624, 16383, -16383, 0,      0,     0,    0,    4320, 5952, 8191,  -8191,
+    0,     0,     0,    0,    8160, 14784, 16383,  -16383, 0,     0,    0,    0,    8640, 11712, 8191,
+    -8191, 0,     0,    0,    0,    13248, 13824,  8191,   -8191, 0,    0,    0,    0,    0,     2976,
+    0,     0,     8191, 0,    0,    0,     0,      7680,   0,     0,    8191, 0,    0,    0,     0,
+    15072, 0,     0,    8191, 0,    0,     0,      0,      14976, 5000, 0,    0,    0,    0,     12288};
+
+// Hey You, Pikachu!'s effect, as a run of the game's code gives it to the synthesizer at 0x800EC968.
+constexpr std::array<int32_t, 50> kHeyYouPikachuEffect = {
+    6,    8704, 256,  384,   4830,  -4830, 8192, 0, 0, 0,    1312, 4096,  16384,  -16384, 4096, 0, 0,
+    0,    1440, 3296, 8192,  -8192, 0,     0,    0, 0, 5184, 8384, 16384, -16384, 4096,   0,    0, 0,
+    5312, 7616, 8192, -8192, 0,     0,     0,    0, 0, 7968, 4192, -4192, 0,      0,      0,    0};
+
+// Star Soldier's effect, as a run of the game's code gives it to the synthesizer at 0x80085138.
+constexpr std::array<int32_t, 18> kStarSoldierEffect = {2,    6400, 0,    5760,  15400,  -15072, 15072, 0, 0,
+                                                        3932, 1280, 2880, 16383, -16383, 19004,  0,     0, 4915};
+
 const std::array kProfiles = {
     // Chameleon Twist (USA, Rev 1). The game's code gives the sequence player its volume from a table of 8 bytes for
     // each song at 0x800FB0B0 (0xD64B0 in the image), through 0x8008B4F4. Its player has the SDK's oscillators at
@@ -724,8 +962,8 @@ const std::array kProfiles = {
                              .effect = AlEffect::kEcho}},
 
     // Chameleon Twist 2 (USA). A run of the game's code gives its player a volume of 0x3FFF for every song. Its player
-    // has no oscillators. Its synthesizer has the SDK's big room on the auxiliary bus. The game's code at 0x800CD70C
-    // sets every program's bend range to 1216 cents.
+    // has no oscillators. Its synthesizer at 0x801A09B0 is the later compact form, with the big room on the auxiliary
+    // bus. The game's code at 0x800CD70C sets every program's bend range to 1216 cents.
     GameProfile{.sha1 = "9fa379d66b218228da3cbf386c91d857c677f489",
                 .libultra = {.output_rate = 22047,
                              .sequences = 0x120190,
@@ -733,7 +971,8 @@ const std::array kProfiles = {
                              .line_ramps = true,
                              .volume = 0x3FFF,
                              .program_bend_range = 1216,
-                             .effect = AlEffect::kBigRoom}},
+                             .effect = AlEffect::kBigRoom,
+                             .form = AlSynthForm::kCompact}},
 
     // Cruis'n World (USA). A run of the game's code gives its player a volume of 0x42D7 for every song. Its player has
     // no oscillators. Its synthesizer has the SDK's small room on the auxiliary bus.
@@ -746,7 +985,9 @@ const std::array kProfiles = {
 
     // Donald Duck: Goin' Quackers (USA). Ubi Soft's SND library feeds its ALSeqPlayer at 0x80166350, which has no
     // oscillators. The function at 0x800A3BAC starts a list, and the game's code gives every list a volume of 79
-    // (0x800A3DCC). Its synthesizer at 0x800DB0E0 has a custom effect of eight sections on the auxiliary bus.
+    // (0x800A3DCC). Its synthesizer at 0x800DB0E0 has a custom effect of eight sections on the auxiliary bus, which the
+    // game's code sets after boot. The model's response to one sample in the effect's delay line doesn't follow the
+    // game's. The profile therefore leaves out the effect's parameters, and the conversion writes no reverb time.
     GameProfile{.sha1 = "f992a60c6e28ba818900e008faab01739715ae74",
                 .libultra = {.output_rate = 22047,
                              .sequences = 0x1E6FAC,
@@ -757,19 +998,26 @@ const std::array kProfiles = {
                              .ubi_volume = 79}},
 
     // GoldenEye 007 (USA). The game's code gives its player a volume for each song, from a table in its data. Its
-    // players have no oscillators. Its synthesizer has a custom effect of six sections on the auxiliary bus. The
-    // stages' second tracks play on a second player at the same time, when the game turns them up.
+    // players have no oscillators. Its synthesizer has a custom effect of six sections on the auxiliary bus
+    // (kGoldenEyeEffect). The stages' second tracks play on a second player at the same time, when the game turns them
+    // up. The model's time of the effect from an impulse at its input is 3 steps of General MIDI 2's reverb time below
+    // its time from a sample written into its delay line (84 against 87). A run of the game's code matches the second.
+    // The written sample skips the effect's input stage, and a note goes through it. The file gets the time from the
+    // impulse.
     GameProfile{.sha1 = "abe01e4aeb033b6c0836819f549c791b26cfde83",
                 .libultra = {.output_rate = 22047,
                              .bank = 0x3B4450,
                              .rare_sequences = true,
                              .line_ramps = true,
                              .volume_list = kGoldenEyeVolumes,
-                             .effect = AlEffect::kCustom}},
+                             .effect = AlEffect::kCustom,
+                             .custom_effect = kGoldenEyeEffect}},
 
     // Pokémon Snap (USA). The game's code gives each player a volume of 0x7F00 at the start of a scene, and fades it
     // from there. HAL's player has the SDK's oscillators at 0x80020364, and its volume arithmetic at 0x8003144C. Its
-    // synthesizer has a custom effect of eight sections.
+    // synthesizer has a custom effect of eight sections (kPokemonSnapEffect). Its sections shorter than a chunk make
+    // the effect's response depend on the length of the frames. Most of the game's audio tasks have frames of 528
+    // samples.
     GameProfile{.sha1 = "edc7c49cc568c045fe48be0d18011c30f393cbaf",
                 .libultra = {.output_rate = 32006,
                              .sequences = 0xAEFC10,
@@ -777,7 +1025,9 @@ const std::array kProfiles = {
                              .player = LibultraPlayer::kHal,
                              .volume = 0x7F00,
                              .oscillators = true,
-                             .effect = AlEffect::kCustom}},
+                             .effect = AlEffect::kCustom,
+                             .custom_effect = kPokemonSnapEffect,
+                             .effect_frame_samples = 528}},
 
     // South Park (USA). Iguana Entertainment's sound code plays the songs on libultra's compressed sequence player. Its
     // code runs at the addresses that the game maps through the TLB. The music code's sound file is at 0x8D4D44 in the
@@ -786,13 +1036,16 @@ const std::array kProfiles = {
     // 0x100014 in the image, with the addresses of its objects at the place 0x00480014 where the game maps it. The
     // synthesizer's sample callback at 0x0026E954 reads each wave from the image at its offset plus 0x136DCC, the value
     // that the code at 0x0026EBA8 sets. The player has no oscillators. The synthesizer has a custom effect of six
-    // sections on the auxiliary bus. The game sets each channel's send to 0 before it plays a song. The sequences then
-    // set the sends.
+    // sections on the auxiliary bus (kSouthParkEffect). Its response depends on the length of the frames, and every
+    // audio task of the game has frames of 368 samples. The game sets each channel's send to 0 before it plays a song.
+    // The sequences then set the sends.
     GameProfile{.sha1 = "42d7350d1f9040c5546f481c4d650b99a23aadbc",
                 .libultra = {.output_rate = 22047,
                              .sequences = 0x8D4D44,
                              .bank = 0x100014,
                              .effect = AlEffect::kCustom,
+                             .custom_effect = kSouthParkEffect,
+                             .effect_frame_samples = 368,
                              .iguana_sounds = true,
                              .bank_address = 0x00480014,
                              .samples = 0x136DCC}},
@@ -807,17 +1060,21 @@ const std::array kProfiles = {
     // contain the same volumes in the image. A third loop of the title's code also scales 432 halfwords at
     // 0x8003797C+8i+4 by 4/5. These are probably the volumes of sound effects. No sequence plays those effects. The
     // player has no oscillators. The synthesizer has a custom effect of 11 sections on the auxiliary bus, from the
-    // parameters at 0x80034034.
+    // parameters at 0x80034034 (kSuperRobotSpiritsEffect). Its response depends on the length of the frames. Most of
+    // the game's audio tasks have frames of 352 samples.
     GameProfile{.sha1 = "3bf62a1a48716708a5831ce47fb8c1a41dc365e6",
                 .libultra = {.output_rate = 22047,
                              .sequences = 0x1F7460,
                              .bank = 0x411A0,
                              .volumes = {.offset = 0x34DC4, .stride = 18, .count = 22, .scale = 4, .divisor = 5},
                              .effect = AlEffect::kCustom,
+                             .custom_effect = kSuperRobotSpiritsEffect,
+                             .effect_frame_samples = 352,
                              .samples = 0x4FD40}},
 
     // Hey You, Pikachu! (USA). The game's code at 0x800059E4 reads its 45 standard MIDI files on a player of its
-    // developer. The synthesizer's bus has a custom effect of six sections.
+    // developer. The synthesizer is the compact form. Its bus has a custom effect of six sections
+    // (kHeyYouPikachuEffect).
     GameProfile{.sha1 = "da1a1e47a86720f9d54fb2d2d247480041bda824",
                 .libultra = {.output_rate = 32006,
                              .sequences = 0xB1422C,
@@ -826,6 +1083,8 @@ const std::array kProfiles = {
                              .player = LibultraPlayer::kAmbrella,
                              .line_ramps = true,
                              .effect = AlEffect::kCustom,
+                             .form = AlSynthForm::kCompact,
+                             .custom_effect = kHeyYouPikachuEffect,
                              .rate_changes = kHeyYouPikachuRates}},
     // Pokémon Puzzle League.
     GameProfile{.sha1 = "8173866fc8c7652abd44c48efcab85441c6806a1", .libmus = &kPuzzleLeague},
@@ -879,7 +1138,8 @@ const std::array kProfiles = {
 
     // Star Soldier: Vanishing Earth (Aleck64). The songs play on libultra's compressed sequence player, under Hudson's
     // sound code. The function at 0x80002B84 reads the record of a song. The code at 0x80002D78 gives the player the
-    // bank that the record names. The code at 0x8000205C gives the synthesizer a custom effect on the auxiliary bus.
+    // bank that the record names. The code at 0x8000205C gives the synthesizer a custom effect of two sections on the
+    // auxiliary bus (kStarSoldierEffect).
     // The player has oscillators at 0x80003740, in the place of the SDK's oscillators.
     GameProfile{.sha1 = "a29348632ed7726d75d693dfb007f277c1f6a563",
                 .libultra = {.output_rate = 32006,
@@ -887,7 +1147,8 @@ const std::array kProfiles = {
                              .bank = 0x9B3F8,
                              .hudson_sequences = true,
                              .oscillators = true,
-                             .effect = AlEffect::kCustom}},
+                             .effect = AlEffect::kCustom,
+                             .custom_effect = kStarSoldierEffect}},
 
     // Super Real Mahjong VS (Aleck64). The sequence file holds 40 sequences. The first 20 play in stereo on the bank
     // file at 0x8E040. The next 20 hold the same songs for mono, on the bank file at 0x81F90. Sequences 13 to 19 and 33

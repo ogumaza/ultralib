@@ -510,6 +510,11 @@ Conversion LibmusGame::Convert(std::size_t index, const PerformOptions& options)
     settings.early_player = profile_->early_player;
     settings.clipped_envelopes = profile_->clipped_envelopes;
     settings.loop_on_later_passes = profile_->loop_on_later_passes;
+    settings.effect = profile_->effect;
+    settings.form = profile_->form;
+    settings.custom_effect = profile_->custom_effect;
+    settings.filters_stay_clear = profile_->filters_stay_clear;
+    settings.effect_frame_samples = profile_->effect_frame_samples;
 
     Bank& bank = BankOfSong(index);
     LibmusPerformance played = PerformLibmus(songs_.at(index), bank.detunes, settings, options);

@@ -30,12 +30,14 @@ using ultralib::sequence_export::n64::LibultraSettings;
 using ultralib::sequence_export::n64::LibultraSong;
 using ultralib::sequence_export::n64::PerformLibultra;
 using ultralib::sequence_export::n64::Zone;
+using ultralib::testing::AllEventsOfKind;
 using ultralib::testing::Controller;
 using ultralib::testing::EndOfTrack;
 using ultralib::testing::EventsOfKind;
 using ultralib::testing::kHeldEnvelope;
 using ultralib::testing::NoteOn;
 using ultralib::testing::Play;
+using ultralib::testing::ReverbOffBeforeChorus;
 using ultralib::testing::SmallBank;
 using xsflib::testing::Check;
 using xsflib::testing::Near;
@@ -189,6 +191,32 @@ void TestControllers()
     Check(FirstIndexOf(none.performance, midi::EventKind::kReverb) <
               FirstIndexOf(none.performance, midi::EventKind::kNoteOn),
           "no effect: CC91 0 before the note-on");
+}
+
+// The sends to a chorus go out as CC93, after one CC91 0. Each note that starts with a send above 0 counts as the
+// chorus played by the synth's chorus, and the file gets no reverb time.
+void TestChorusSends()
+{
+    const n64::BankFile file = SmallBank(kHeldEnvelope);
+    LibultraSettings settings;
+    settings.effect = n64::AlEffect::kChorus;
+    const std::vector<n64::MidiEvent> track = {
+        Controller(0, 91, 64), NoteOn(0, 60, 100, 24),  NoteOn(24, 62, 100, 24),
+        Controller(48, 91, 0), NoteOn(48, 64, 100, 24), EndOfTrack(72),
+    };
+
+    const LibultraPerformance played = Play(track, file, {}, settings);
+
+    const ultralib::sequence_export::n64::Performance& performance = played.performance;
+    const std::string chorus = "the chorus on bus A as CC93, the synth's chorus";
+    const std::vector<midi::TrackEvent> reverbs = AllEventsOfKind(performance, midi::EventKind::kReverb);
+    Check(reverbs.size() == 1 && reverbs[0].value == 0, "a chorus: one CC91, of 0");
+    Check(ReverbOffBeforeChorus(performance), "a chorus: CC91 0 before the first CC93");
+    Check(AllEventsOfKind(performance, midi::EventKind::kChorus).size() == 2, "a chorus: the sends go out as CC93");
+    Check(performance.approximations.contains(chorus) && performance.approximations.at(chorus) == 2,
+          "each note with a send to the chorus counts");
+    Check(performance.approximations.size() == 1, "a chorus: no other approximation");
+    Check(performance.reverb_times.empty(), "a chorus: no reverb time");
 }
 
 const Zone* ZoneAt(const std::vector<Zone>& zones, int key, int velocity)
@@ -602,6 +630,7 @@ int main()
                                         TestLibultraRate();
                                         TestUnusedInstrumentsStayOut();
                                         TestControllers();
+                                        TestChorusSends();
                                         TestZones();
                                         TestEnvelope();
                                         TestLineRampEnvelope();

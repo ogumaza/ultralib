@@ -59,6 +59,10 @@ struct SbnSettings
 
     // The game's table that turns the first byte of a custom envelope's step into an index of the table of times.
     std::span<const uint8_t> custom_times;
+
+    // The effect on the music's bus at the song's start, where the song sets none there: the game leaves the effect of
+    // the song before it. No value where the effect isn't known.
+    std::optional<uint8_t> start_effect;
 };
 
 // What a voice's life takes from an instrument.

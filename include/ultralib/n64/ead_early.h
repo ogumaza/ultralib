@@ -30,6 +30,7 @@
 #include "ultralib/n64/audio_memory.h"
 #include "ultralib/n64/ead_bank.h"
 #include "ultralib/n64/ead_list_kind.h"
+#include "ultralib/n64/effect_line.h"
 #include "ultralib/n64/seq_file.h"
 
 namespace ultralib::n64
@@ -124,6 +125,9 @@ public:
 
     // Runs one update's scripts and voices, without commands.
     void RunUpdate();
+
+    // The reverb's delay line on `side` (0 the left, 1 the right).
+    EffectLine ReverbLine(int side) const;
 
     int UpdatesPerFrame() const;
     int TempoLimit() const;

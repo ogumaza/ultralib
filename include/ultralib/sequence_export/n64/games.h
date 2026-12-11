@@ -13,8 +13,11 @@
 #include <string>
 
 #include "ultralib/n64/al_synth.h"
+#include "ultralib/n64/ead_later.h"
+#include "ultralib/n64/ead_middle.h"
 #include "ultralib/n64/ead_script.h"
 #include "ultralib/n64/iguana_sound.h"
+#include "ultralib/n64/paper_mario_effects.h"
 #include "ultralib/n64/ubi_midi.h"
 
 namespace ultralib::sequence_export::n64
@@ -145,6 +148,15 @@ struct LibultraProfile
     // would to an effect.
     std::optional<ultralib::n64::AlEffect> effect = ultralib::n64::AlEffect::kNone;
 
+    // The form of the game's synthesizer, and the parameters of a custom effect in alFxNew's order. A custom effect
+    // without them has no reverb time.
+    ultralib::n64::AlSynthForm form = ultralib::n64::AlSynthForm::kStandard;
+    std::span<const int32_t> custom_effect;
+
+    // The samples of the game's frames, where the effect's response in them differs from its response in the frames of
+    // AlEffectTime: the commonest frame of the game's audio tasks. No value takes AlEffectTime's frames.
+    std::optional<int> effect_frame_samples;
+
     std::span<const LibultraRateChange> rate_changes;
 
     // The songs of Ubi Soft's SND library, in place of the sequence file's songs, and the volume that the game's code
@@ -231,6 +243,15 @@ enum class EadLevels
     kVolumesSquared,
 };
 
+// A session of an EAD game, as far as its reverbs go: an entry of the game's table of sessions. The early engine has
+// one reverb, without downsampling, in the middle engine's form.
+struct EadSession
+{
+    std::span<const ultralib::n64::EadMiddleReverb> reverbs; // the early and middle engines'
+    std::span<const ultralib::n64::EadLaterReverb> later_reverbs;
+    double output_rate = 0.0; // the console's output rate in the session, or 0 for the profile's
+};
+
 // A game on one of Nintendo EAD's sound engines.
 struct EadProfile
 {
@@ -255,8 +276,15 @@ struct EadProfile
     // The game's build of the later engine reads a vibrato as 65536 / (wave * depth / 4096 + 65536).
     bool inverse_vibrato = false;
 
+    // The game's build of the middle engine builds its lists for the standard microcode, as Wave Race 64's does.
+    bool standard_microcode = false;
+
     // The scale that the game's code gives the sequence player for its music.
     double player_volume = 1.0;
+
+    // The scale of each sequence's player, by the sequence's number, where the game gives its players different ones. A
+    // sequence past the end, or with 0, takes `player_volume`.
+    std::span<const float> sequence_player_volumes;
 
     // The game's table of levels for the player's scale: a byte for each sequence from `first_player_level` on, out of
     // 127, as an offset in the image. A value above 127 names an entry of the second table.
@@ -278,6 +306,12 @@ struct EadProfile
     // The sequences that the game's code plays in more than one way. Each way is a track. Another sequence is one
     // track.
     std::span<const EadTrack> tracks;
+
+    // The game's sessions, and the session that the game plays each sequence in first or most, by the sequence's
+    // number. A sequence past the end of `sequence_sessions` plays in session 0. A profile without sessions gives no
+    // reverb times.
+    std::span<const EadSession> sessions;
+    std::span<const uint8_t> sequence_sessions;
 };
 
 // The settings that `track` sets, for its label: "variation -128, without channels 6, 9, 10 and 11", "port 2 = 1",
@@ -346,6 +380,15 @@ struct LibmusSong
 struct LibmusProfile
 {
     uint32_t output_rate = 22050;
+
+    // The effect that the game's synthesizer has on its auxiliary bus: ALSynConfig's fxType. No value means that the
+    // effect isn't known. The form of the synthesizer, the parameters of a custom effect in alFxNew's order and the
+    // filters set its reverb time (AlEffectSettings).
+    std::optional<ultralib::n64::AlEffect> effect = ultralib::n64::AlEffect::kNone;
+    ultralib::n64::AlSynthForm form = ultralib::n64::AlSynthForm::kStandard;
+    std::span<const int32_t> custom_effect;
+    bool filters_stay_clear = false;
+    std::optional<int> effect_frame_samples; // as in LibultraProfile
 
     // Songs in the library's early form, with no master track and without a song's table of waves.
     bool early_form = false;
@@ -443,6 +486,9 @@ struct SbnProfile
     std::size_t tune_scaling = 0;
 
     std::span<const SbnChange> changes;
+
+    // The effect that each version of a song starts with where it sets none (ultralib/n64/paper_mario_effects.h).
+    std::span<const ultralib::n64::PaperMarioStartEffect> start_effects;
 };
 
 struct GameProfile

@@ -21,6 +21,7 @@
 #include "libmus_shared.h"
 #include "n64/mus_player_common.h"
 #include "rsp_audio.h"
+#include "ultralib/sequence_export/n64/reverb_times.h"
 
 namespace ultralib::sequence_export::n64
 {
@@ -1379,14 +1380,23 @@ LibmusPerformance PerformLibmus(std::span<const uint8_t> song, std::span<const d
                              std::to_string(best) + " ticks");
     }
 
-    // The actions in time order: a note's end first, then a setting, then the next note.
+    // The actions in time order: a note's end first, then a setting, then the next note. The sends go to the effect of
+    // the game's synthesizer.
+    const AlEffectSettings effect = AlEffectSettingsOf(settings);
+    const midi::EventKind send_kind = AlSendKind(effect);
+    const bool chorus = AlEffectIsChorus(effect);
     for (std::size_t index = 0; index < tracks.size(); index++)
     {
         midi::TrackOutput output;
         output.midi_track = static_cast<uint8_t>(index);
         recorder.SendSetting(performance, output, 0, midi::EventKind::kVolume, 127);
         recorder.SendSetting(performance, output, 0, midi::EventKind::kExpression, 127);
-        recorder.SendSetting(performance, output, 0, midi::EventKind::kReverb, 0);
+        if (NeedsReverbOff(output, send_kind))
+        {
+            recorder.SendSetting(performance, output, 0, midi::EventKind::kReverb, 0);
+        }
+
+        recorder.SendSetting(performance, output, 0, send_kind, 0);
         recorder.SendSetting(performance, output, 0, midi::EventKind::kPan, 64);
 
         struct Placed
@@ -1434,7 +1444,7 @@ LibmusPerformance PerformLibmus(std::span<const uint8_t> song, std::span<const d
                     recorder.SendPreset(performance, output, action.tick,
                                         midi::PresetIndex(out.presets, action.preset));
                     recorder.SendSetting(performance, output, action.tick, midi::EventKind::kPan, action.pan);
-                    recorder.SendSetting(performance, output, action.tick, midi::EventKind::kReverb, action.reverb);
+                    recorder.SendSetting(performance, output, action.tick, send_kind, action.reverb);
 
                     // The mixer takes the send's share from the dry level, on the sin/cos law. The controller acts
                     // squared.
@@ -1442,6 +1452,10 @@ LibmusPerformance PerformLibmus(std::span<const uint8_t> song, std::span<const d
                                          static_cast<uint8_t>(std::lround(127.0 * std::sqrt(DryShare(action.reverb)))));
                     const uint32_t id = recorder.NoteOn(performance, output, action.tick, action.key, action.velocity);
                     started[{entry.channel, action.note}] = {action.key, id};
+                    if (chorus && action.reverb > 0)
+                    {
+                        recorder.Approximate(ChorusOnBus(0));
+                    }
                     break;
                 }
 
@@ -1466,6 +1480,7 @@ LibmusPerformance PerformLibmus(std::span<const uint8_t> song, std::span<const d
     performance.seconds = seconds_at(end_tick);
     performance.approximations = recorder.Approximations();
     performance.warnings = recorder.Warnings();
+    SetAlEffectTime(performance, effect);
 
     return out;
 }
